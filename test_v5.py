@@ -29,4 +29,49 @@ class Tests(unittest.TestCase):
  def test_no_notifications_secret(self):
     import notify
     with patch.dict('os.environ',{'NTFY_TOPIC':'','NTFY_TOKEN':''},clear=True):notify.run()
-if __name__=='__main__':unittest.main()
+class RC2Tests(unittest.TestCase):
+ def test_recent_budget(self):
+    recent=[dict(cve=f'CVE-2025-{10000+i}',recent=True,priority='P2',score=9,date=NOW.isoformat()) for i in range(90)]
+    old=[dict(cve=f'CVE-2002-{10000+i}',recent=False,priority='P1',score=9,date='2002-01-01T00:00:00+00:00') for i in range(90)]
+    q=enrich.select_queue(recent+old,{},NOW,60);self.assertEqual(sum(c['recent'] for c in q),48);self.assertEqual(len(q),60)
+ def test_budget_fills_and_backoff(self):
+    x=dict(cve=C,recent=True,priority='P1',date=NOW.isoformat());y=dict(cve=C2,recent=False,priority='P1',date=NOW.isoformat())
+    self.assertEqual(enrich.select_queue([x,y],{C:{'checked':NOW.isoformat(),'record':{'state':'PUBLISHED'}}},NOW,60),[y])
+ def test_redhat_mapping(self):
+    row={'source':'Red Hat Security','url':'https://access.redhat.com/errata/RHSA-2026:1234'}
+    raw={'document':{'tracking':{'id':'RHSA-2026:1234'}},'vulnerabilities':[{'cve':C},{'cve':C2},{'title':'not a CVE'}]}
+    self.assertEqual(collect.editor_refs(row,json.dumps(raw).encode()),[C,C2]);raw['document']['tracking']['id']='RHSA-2026:9999'
+    with self.assertRaises(ValueError):collect.editor_refs(row,json.dumps(raw).encode())
+ def test_gentoo_mapping(self):
+    row={'source':'Gentoo Security','url':'https://security.gentoo.org/glsa/202601-01'}
+    raw=f'<!DOCTYPE html><html><title>GLSA 202601-01</title><a href="https://nvd.nist.gov/vuln/detail/{C}">CVE</a><a href="https://example.org/{C2}">other</a></html>'.encode()
+    self.assertEqual(collect.editor_refs(row,raw),[C])
+ def test_glossary(self):
+    import translate_fr
+    self.assertEqual(translate_fr.glossary('Cisco network switch','interrupteur réseau'),'commutateur réseau');self.assertEqual(translate_fr.glossary('power switch','interrupteur'),'interrupteur')
+ def test_shards(self):
+    rows,_=center.cards_from(fixture(),{},NOW)
+    with tempfile.TemporaryDirectory() as d:
+      root=Path(d);site=root/'site';site.mkdir();payload={'generated':NOW.isoformat(),'cards':rows}
+      with patch.object(center,'ROOT',root),patch.object(center,'SITE',site):center.write_site(payload)
+      validate_site(site)
+      index=json.loads((site/'center.json').read_text());self.assertNotIn('description',index['cards'][0]);self.assertEqual(len(index['cards']),2)
+ def test_memory_two_cycles(self):
+    rows,g=center.cards_from(fixture(),{},NOW);state,_,_=center.memory(rows,{},g,NOW)
+    with tempfile.TemporaryDirectory() as d:
+      path=Path(d)/'state.json';anticipation.save(path,state);old=anticipation.load(path,{})
+      _,_,ok=center.memory(rows,old,g,NOW+dt.timedelta(hours=1));self.assertTrue(ok)
+
+def validate_site(site):
+    index=json.loads((site/'center.json').read_text());expected={c['cve']:c['shard'] for c in index['cards']};actual={}
+    assert len(expected)==len(index['cards']), 'duplicate index'
+    for path in (site/'cve-details').glob('*.json'):
+        d=json.loads(path.read_text());assert d['generated']==index['generated'], 'inconsistent generation'
+        for c in d['cards']:
+            assert c['cve'] not in actual,'duplicate detail';actual[c['cve']]=int(path.stem)
+    assert expected==actual,'index/detail mismatch'
+    print(f'RC2: {len(actual)} fiches indexées et vérifiées.')
+if __name__=='__main__':
+ import sys
+ if '--validate-site' in sys.argv:validate_site(Path(__file__).resolve().parent/'site')
+ else:unittest.main()

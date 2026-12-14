@@ -77,8 +77,9 @@ def rss(source,data):
    link=next((x.get('href','') for x in n if tag(x)=='link' and x.get('rel','alternate')=='alternate'),'')
   if not title or not safeurl(link): continue
   desc=field(n,'description','summary','encoded','content')
+  refs=CVE.findall(' '.join(ET.tostring(x,encoding='unicode') for x in n))
   kind='Alerte CERT-FR' if source=='CERT-FR' and '/alerte/' in link else ('Avis CERT-FR' if source=='CERT-FR' and '/avis/' in link else 'Publication')
-  row=item(source,title,desc,link,field(n,'updated','pubDate','published','date'),kind); row['published']=date(field(n,'published','pubDate','date')); out.append(row)
+  row=item(source,title,desc,link,field(n,'updated','pubDate','published','date'),kind,cves=refs); row['published']=date(field(n,'published','pubDate','date')); out.append(row)
  if tag(root) not in ('rss','feed','RDF'): raise ValueError('Format RSS/Atom inattendu')
  return out
 
@@ -98,17 +99,81 @@ def nvd(data):
    if vals:
     m=next((x for x in vals if x.get('type')=='Primary'),vals[0]); score=m.get('cvssData',{}).get('baseScore'); break
   if v.get('vulnStatus')=='Rejected': continue
-  row=item('NIST – NVD',c+' — '+(desc[:150]+'…' if len(desc)>150 else desc),desc,'https://nvd.nist.gov/vuln/detail/'+c,v.get('lastModified') or v['published'],'Fiche CVE (mise à jour NVD)',[c],score,bool(v.get('cisaExploitAdd')),v.get('cisaRequiredAction',''),key=c); row['published']=date(v['published'])
+  row=item('NIST – NVD',c+' — '+(desc[:150]+'…' if len(desc)>150 else desc),desc,'https://nvd.nist.gov/vuln/detail/'+c,v.get('lastModified') or v['published'],'Fiche CVE (mise à jour NVD)',[c],score,bool(v.get('cisaExploitAdd')),v.get('cisaRequiredAction',''),key=c); row['cves']=[c]; row['published']=date(v['published'])
   row['cvss_metrics']=[{'version':str(m.get('cvssData',{}).get('version') or version),'source':str(m.get('source') or ''),'type':str(m.get('type') or ''),'score':m.get('cvssData',{}).get('baseScore'),'vector':m.get('cvssData',{}).get('vectorString','')} for version in ('cvssMetricV40','cvssMetricV31','cvssMetricV30','cvssMetricV2') for m in v.get('metrics',{}).get(version,[]) if m.get('cvssData',{}).get('baseScore') is not None]
   row['nvd_configurations']=v.get('configurations',[])
   out.append(row)
  return out,obj.get('totalResults',len(out))
+
+def editor_refs(row,raw):
+ # Only explicit references from the official advisory's structured content.
+ if row['source']=='Red Hat Security':
+  obj=json.loads(raw); expected=re.search(r'RHSA-\d{4}:\d+',row['url']).group()
+  if obj.get('document',{}).get('tracking',{}).get('id')!=expected: raise ValueError('RHSA mismatch')
+  return sorted({v['cve'].upper() for v in obj.get('vulnerabilities',[]) if CVE.fullmatch(str(v.get('cve','')))})
+ expected=re.search(r'\d{6}-\d{2}',row['url']).group()
+ if raw.lstrip().lower().startswith((b'<!doctype html',b'<html')):
+  from html.parser import HTMLParser
+  class References(HTMLParser):
+   def __init__(self): super().__init__(); self.refs=set(); self.text=[]
+   def handle_starttag(self,tag,attrs):
+    if tag=='a':
+     u=urllib.parse.urlparse(dict(attrs).get('href',''));
+     if u.hostname in ('nvd.nist.gov','www.cve.org','cve.mitre.org','www.cvedetails.com'):
+      self.refs.update(c.upper() for c in CVE.findall(u.path+' '+u.query))
+   def handle_data(self,data): self.text.append(data)
+  parser=References();parser.feed(raw.decode('utf-8','replace'))
+  if expected not in ' '.join(parser.text): raise ValueError('GLSA mismatch')
+  return sorted(parser.refs)
+ root=ET.fromstring(raw)
+ if root.tag!='glsa' or root.get('id')!=expected: raise ValueError('GLSA mismatch')
+ return sorted({c.upper() for x in root.findall('.//references/uri') for c in CVE.findall(' '.join([x.get('link',''),''.join(x.itertext())]))})
+
+def attach_editor_refs(source,rows):
+ # Fixed hosts, bounded number of requests, reuse successful prior mappings for 24h.
+ if source not in ('Red Hat Security','Gentoo Security'): return ''
+ previous={r['id']:r for r in STATE['items'] if r['source']==source}
+ cutoff=(now()-dt.timedelta(days=30)).isoformat(); fresh=(now()-dt.timedelta(days=1)).isoformat()
+ eligible=[r for r in rows if r['date']>=cutoff and not r['cves']]; pending=[]
+ for r in eligible:
+  old=previous.get(r['id'],{})
+  if old.get('editor_checked','')>=fresh:
+   r['cves']=old.get('cves',[]); r['editor_checked']=old['editor_checked']; r['editor_ref_url']=old.get('editor_ref_url','')
+  else: pending.append(r)
+ def one(r):
+  if source=='Red Hat Security':
+   m=re.fullmatch(r'https://access\.redhat\.com/errata/(RHSA-\d{4}:\d+)',r['url'])
+   if not m: raise ValueError('URL RHSA inattendue')
+   url='https://access.redhat.com/hydra/rest/securitydata/csaf/'+m[1]+'.json'
+  else:
+   m=re.fullmatch(r'https://security\.gentoo\.org/glsa/(\d{6}-\d{2})',r['url'])
+   if not m: raise ValueError('URL GLSA inattendue')
+   url='https://security.gentoo.org/glsa/'+m[1]
+  refs=editor_refs(r,fetch(url)); return refs,url
+ failed=0
+ # Newest first, but do not prevent the core RSS collection if an optional endpoint fails.
+ pending.sort(key=lambda r:r['date'],reverse=True)
+ pending.sort(key=lambda r:previous.get(r['id'],{}).get('editor_attempt',''))
+ with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+  fs={pool.submit(one,r):r for r in pending[:16]}
+  for f in concurrent.futures.as_completed(fs):
+   r=fs[f]
+   r['editor_attempt']=now().isoformat()
+   try:
+    r['cves'],r['editor_ref_url']=f.result();r['editor_checked']=now().isoformat()
+   except Exception:
+    failed+=1
+    old=previous.get(r['id'],{});r['cves']=old.get('cves',[]);r['editor_ref_url']=old.get('editor_ref_url','')
+ remaining=max(0,len(pending)-16)
+ return f'Références éditeur complémentaires : {failed} échecs, {remaining} en attente (flux RSS reçu).' if failed or remaining else ''
 
 def collect(source,kind,url):
  warning=''
  if kind=='rss':
   rows=rss(source,fetch(url))
   if rows and any(not r['date'] for r in rows): warning='Certaines publications ne comportent pas de date exploitable.'
+  detail_warning=attach_editor_refs(source,rows)
+  if detail_warning: warning=' '.join(filter(None,[warning,detail_warning]))
  elif kind=='kev':
   try: raw=fetch(url)
   except Exception:
@@ -161,6 +226,10 @@ def run_refresh():
 def snapshot():
  with LOCK:
   items=[dict(x) for x in STATE['items']]; meta={k:v for k,v in STATE.items() if k!='items'}
+ for x in items:
+  if x['source'] in ('NIST – NVD','CISA – KEV'):
+   c=x['id'].rsplit('|',1)[-1]
+   if CVE.fullmatch(c): x['cves']=[c]
  kev_cves={c for x in items if x['source']=='CISA – KEV' for c in x['cves']}
  scores={}
  for x in items:

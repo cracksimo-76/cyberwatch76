@@ -33,15 +33,28 @@ def fetch_one(cve):
     if len(raw)>2_000_000: raise ValueError('record too large')
     return parse_record(json.loads(raw),cve)
 
-def enrich(cards,now,offline=False,budget=60):
-    cache=load(CACHE,{})
-    cache={k:v for k,v in cache.items() if isinstance(v,dict) and stamp(v.get('checked')) and now-stamp(v['checked'])<dt.timedelta(days=45)}
-    # First fetch new high priority, then overdue high priority, then other recent records.
-    candidates=[c for c in cards if c['recent'] or c['priority']=='P1']
+def select_queue(cards,cache,now,budget):
+    """Reserve capacity for today's issues; rotate historical KEV, not just lowest IDs."""
     def due(c):
         v=cache.get(c['cve'],{}); t=stamp(v.get('checked'))
         return not t or now-t>=dt.timedelta(hours=24 if v.get('record') else 6)
-    queue=sorted((c for c in candidates if due(c)),key=lambda c:(c['priority'] not in ('P1','P2'), bool(cache.get(c['cve'],{}).get('record')),c['priority'],cache.get(c['cve'],{}).get('checked',''),c['cve']))[:budget]
+    def rank(c):
+        v=cache.get(c['cve'],{}); t=stamp(c.get('date'))
+        return (('P1','P2','NQ','P3').index(c['priority']),bool(v.get('record')),v.get('checked',''),-(c.get('score') or 0),-(c.get('epss') or 0),-t.timestamp() if t else 0,c['cve'])
+    # Within each tier, prefer missing records, rotate oldest attempts first.
+    recent=sorted((c for c in cards if c['recent'] and due(c)),key=rank)
+    historical=sorted((c for c in cards if not c['recent'] and c['priority']=='P1' and due(c)),key=rank)
+    reserve=min(len(historical),budget//5)
+    selected=recent[:budget-reserve]+historical[:reserve]
+    seen={c['cve'] for c in selected}
+    selected += [c for c in recent+historical if c['cve'] not in seen][:max(0,budget-len(selected))]
+    return selected
+
+def enrich(cards,now,offline=False,budget=60):
+    cache=load(CACHE,{})
+    cache={k:v for k,v in cache.items() if isinstance(v,dict) and stamp(v.get('checked')) and now-stamp(v['checked'])<dt.timedelta(days=45)}
+    candidates=[c for c in cards if c['recent'] or c['priority']=='P1']
+    queue=select_queue(candidates,cache,now,budget)
     failed=success=0
     if not offline:
         with cf.ThreadPoolExecutor(max_workers=8) as pool:
@@ -53,4 +66,4 @@ def enrich(cards,now,offline=False,budget=60):
         save(CACHE,cache)
     for c in cards:
         v=cache.get(c['cve'],{}); c['record']=v.get('record'); c['record_checked']=v.get('success'); c['record_error']=bool(v.get('error'))
-    return {'attempted':0 if offline else len(queue),'success':success,'failed':failed,'budget':budget,'available':sum(bool(c['record']) for c in cards),'pending':sum(not c['record'] for c in candidates)}
+    return {'attempted':0 if offline else len(queue),'success':success,'failed':failed,'budget':budget,'available':sum(bool(c['record']) for c in cards),'pending':sum(not c['record'] for c in candidates),'recent_attempted':0 if offline else sum(c['recent'] for c in queue),'recent_success':0 if offline else sum(c['recent'] and cache.get(c['cve'],{}).get('success')==now.isoformat() for c in queue)}

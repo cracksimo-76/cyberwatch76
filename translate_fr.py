@@ -15,6 +15,13 @@ def save(path, obj):
     tmp = path.with_suffix('.tmp')
     tmp.write_text(json.dumps(obj, ensure_ascii=False, separators=(',',':')), encoding='utf-8')
     os.replace(tmp, path)
+def glossary(original,translated):
+    # Context-specific, conservative correction; keep original text visible.
+    if re.search(r'\b(network|ethernet|switch port|switches|cisco|switch firmware)\b',original,re.I) and re.search(r'\bswitch(?:es)?\b',original,re.I):
+        translated=re.sub(r'\binterrupteurs\b','commutateurs',translated,flags=re.I)
+        translated=re.sub(r'\binterrupteur\b','commutateur',translated,flags=re.I)
+    return translated
+
 def run():
     data = json.loads(DATA.read_text(encoding='utf-8'))
     try: cache = json.loads(CACHE.read_text(encoding='utf-8'))
@@ -25,7 +32,7 @@ def run():
     # Prioritize critical or exploited records even outside seven days; then backfill older noncritical records.
     import datetime as dt
     cutoff = (dt.datetime.now(dt.timezone.utc)-dt.timedelta(days=7)).isoformat()
-    rows.sort(key=lambda r: (r.get('date','') < cutoff and RANK.get(r.get('priority'),6)>2))
+    rows.sort(key=lambda r: (r.get('date','') < cutoff))
     keys = {key(r[f]) for r in rows for f in FIELDS if r.get(f)}
     cache = {k:v for k,v in cache.items() if k in keys and isinstance(v,str) and v}
     pending = [r for r in rows if any(r.get(f) and key(r[f]) not in cache for f in FIELDS)]
@@ -46,7 +53,7 @@ def run():
                     if not s or key(s) in cache: continue
                     if time.monotonic() >= deadline: break
                     # Preserve original and skip suspect CVE transformations.
-                    t=tr.translate(s,'en','fr').strip()
+                    t=glossary(s,tr.translate(s,'en','fr').strip())
                     if t and set(CVE.findall(s.upper())) == set(CVE.findall(t.upper())):
                         cache[key(s)]=t
                 if time.monotonic() >= deadline: break

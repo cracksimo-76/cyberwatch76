@@ -1,5 +1,5 @@
 """VIGIROK 5: decision center, public-only memory and auditable rules."""
-import collections, datetime as dt, json, os, sys, hashlib
+import collections, datetime as dt, json, os, sys, hashlib, shutil
 from pathlib import Path
 from anticipation import stamp, number, health, save, load, CVE, UTC, eps_fresh
 from enrich import enrich
@@ -27,7 +27,7 @@ def cards_from(data,eps,now):
         elif e is not None and e>=.1: p='P2'; reason='EPSS ≥ 10 % : probabilité estimée, seuil local de vigilance, pas une preuve.'
         elif score is None: p='NQ'; reason='Gravité non qualifiée par NVD ; vérifier les avis.'
         else: p='P3'; reason='CVSS inférieur à 7 sans autre critère de priorité détecté.'
-        result.append(dict(cve=c,title=rep.get('title_fr') or rep.get('title') or c,description=rep.get('description_fr') or rep.get('description') or '',original=rep.get('description') or '',translated=bool(rep.get('description_fr')) or rep['source']=='CERT-FR',score=score,metrics=(n or {}).get('cvss_metrics',[]),epss=e,epss_date=eps.get('date') if e is not None else None,kev=bool(k),kev_date=(k or {}).get('date'),ransomware=(k or {}).get('ransomware',''),priority=p,reason=reason,date=latest.isoformat() if latest else '',recent=recent,week=week,tech=sorted({t for r in rows for t in r.get('tech',[])}),sources=[{'name':r['source'],'url':r.get('url',''),'title':r.get('title_fr') or r.get('title'),'date':r.get('date'),'fresh':r['source'] in good,'scope':'CVE unique' if r.get('cves')==[c] else 'Bulletin multi-CVE'} for r in sorted(rows,key=lambda r:r.get('date') or '',reverse=True)[:25]],action=(k or {}).get('action_fr') or (k or {}).get('action') or '',nvd_config=(n or {}).get('nvd_configurations',[])))
+        result.append(dict(cve=c,title=rep.get('title_fr') or rep.get('title') or c,description=rep.get('description_fr') or rep.get('description') or '',original=rep.get('description') or '',translated=bool(rep.get('description_fr')) or rep['source']=='CERT-FR',score=score,metrics=(n or {}).get('cvss_metrics',[]),epss=e,epss_date=eps.get('date') if e is not None else None,kev=bool(k),kev_date=(k or {}).get('date'),ransomware=(k or {}).get('ransomware',''),priority=p,reason=reason,date=latest.isoformat() if latest else '',recent=recent,week=week,tech=sorted({t for r in rows for t in r.get('tech',[])}),sources=[{'name':r['source'],'url':r.get('url',''),'title':r.get('title_fr') or r.get('title'),'date':r.get('date'),'fresh':r['source'] in good,'scope':'CVE unique' if r.get('cves')==[c] else 'Bulletin multi-CVE','editor_ref_url':r.get('editor_ref_url','')} for r in sorted(rows,key=lambda r:r.get('date') or '',reverse=True)[:25]],action=(k or {}).get('action_fr') or (k or {}).get('action') or '',nvd_config=(n or {}).get('nvd_configurations',[])))
     result.sort(key=lambda c:c['date'],reverse=True); result.sort(key=lambda c:('P1','P2','NQ','P3').index(c['priority']))
     return result,good
 
@@ -61,6 +61,23 @@ def memory(cards,old,good,now):
     snapshots.append({'hour':hour,'recent':len(recent),'kev':sum(c['kev'] for c in recent),'critical':sum(c['score'] is not None and c['score']>=9 and not c['kev'] for c in recent),'healthy':len(good),'configured':len(old.get('configured',[])),'perimeter':perimeter})
     return {'version':1,'last_run':now.isoformat(),'good':perimeter,'records':new,'events':history,'snapshots':snapshots,'notified':old.get('notified',{})},events,comparable
 
+def write_site(payload):
+    # Keep full payload out of Pages; reports and notifications consume it locally.
+    save(ROOT/'.center-full.json',payload)
+    directory=SITE/'cve-details'
+    if directory.exists(): shutil.rmtree(directory)
+    directory.mkdir(parents=True)
+    compact=[]
+    for i,c in enumerate(payload['cards']):
+        shard=i//40
+        keys=('cve','title','score','epss','kev','priority','reason','date','recent','week','tech')
+        row={k:c[k] for k in keys};row['shard']=shard
+        row['products']=' '.join(str(x.get(k,'')) for x in (c.get('record') or {}).get('affected',[]) for k in ('vendor','product','packageName'))[:500]
+        compact.append(row)
+    for i in range(0,len(payload['cards']),40):
+        save(directory/f'{i//40}.json',{'generated':payload['generated'],'cards':payload['cards'][i:i+40]})
+    save(SITE/'center.json',{**payload,'cards':compact})
+
 def run(offline=False):
     data=load(SITE/'data.json',{}); assert isinstance(data.get('items'),list) and 'sources' in data
     now=dt.datetime.now(UTC); ant=load(ROOT/'.cache'/'anticipation-v1.json',{}); old=load(CACHE,{})
@@ -69,9 +86,9 @@ def run(offline=False):
     state['configured']=data.get('configured',[]); state['snapshots'][-1]['configured']=len(state['configured'])
     recent=[c for c in cards if c['recent']]; sources=health(data,now,{})
     # explicit coverage per field, never an invented completeness score
-    audit={'sources':sources,'good':len(good),'total':len(sources),'translation':data.get('translation_fr',{}),'enrichment':info,'recent_records':sum(bool(c['record']) for c in recent),'recent_affected':sum(bool((c['record'] or {}).get('affected')) for c in recent),'recent_measures':sum(bool((c['record'] or {}).get('solutions') or (c['record'] or {}).get('workarounds') or c['action']) for c in recent),'baseline':comparable,'history_hours':len(state['snapshots']),'epss_fresh':eps_fresh(ant.get('epss',{}),now)}
-    payload={'version':'5.0','generated':now.isoformat(),'collection':data.get('last_run'),'counts':{'recent':len(recent),'kev':sum(c['kev'] for c in recent),'critical':sum(c['score'] is not None and c['score']>=9 and not c['kev'] for c in recent),'p2':sum(c['priority']=='P2' for c in recent),'unknown':sum(c['priority']=='NQ' for c in recent)},'audit':audit,'events':state['events'],'new_events':events,'snapshots':state['snapshots'],'cards':cards,'technologies':data.get('technologies',[]),'campaigns':[{'title':r.get('title_fr') or r.get('title'),'url':r.get('url'),'source':r['source'],'date':r.get('date')} for r in data['items'] if r['source'] in ('CERT-FR','CERT-EU') and any(w in (r.get('title','')+' '+r.get('description','')).lower() for w in ('ransomware','rançongiciel','campagne','campaign'))][:60]}
-    save(SITE/'center.json',payload); save(CACHE,state)
+    audit={'sources':sources,'good':len(good),'total':len(sources),'translation':data.get('translation_fr',{}),'enrichment':info,'recent_records':sum(bool(c['record']) for c in recent),'recent_affected':sum(any(x.get('versions') for x in (c['record'] or {}).get('affected',[])) for c in recent),'recent_measures':sum(bool((c['record'] or {}).get('solutions') or (c['record'] or {}).get('workarounds') or c['action']) for c in recent),'baseline':comparable,'history_hours':len(state['snapshots']),'epss_fresh':eps_fresh(ant.get('epss',{}),now)}
+    payload={'version':'5.0','release':'RC2','generated':now.isoformat(),'collection':data.get('last_run'),'counts':{'recent':len(recent),'kev':sum(c['kev'] for c in recent),'critical':sum(c['score'] is not None and c['score']>=9 and not c['kev'] for c in recent),'p2':sum(c['priority']=='P2' for c in recent),'unknown':sum(c['priority']=='NQ' for c in recent)},'audit':audit,'events':state['events'],'new_events':events,'snapshots':state['snapshots'],'cards':cards,'technologies':data.get('technologies',[]),'campaigns':[{'title':r.get('title_fr') or r.get('title'),'url':r.get('url'),'source':r['source'],'date':r.get('date')} for r in data['items'] if r['source'] in ('CERT-FR','CERT-EU') and any(w in (r.get('title','')+' '+r.get('description','')).lower() for w in ('ransomware','rançongiciel','campagne','campaign'))][:60]}
+    write_site(payload); save(CACHE,state)
     print(f'V5 : {len(cards)} CVE, {len(recent)} sur 24 h, {len(events)} changements, {len(good)} sources OK')
     return payload
 if __name__=='__main__': run('--offline' in sys.argv)

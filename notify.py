@@ -7,7 +7,7 @@ def run():
     topic=os.environ.get('NTFY_TOPIC',''); token=os.environ.get('NTFY_TOKEN','')
     if not topic or not token: print('Notifications désactivées (secrets absents).'); return
     if not re.fullmatch(r'[A-Za-z0-9_-]{20,128}',topic): raise ValueError('Topic invalide : utiliser un identifiant aléatoire long')
-    d=load(ROOT/'site'/'center.json',{}); s=load(CACHE,{}); now=dt.datetime.now(UTC); sent=s.get('notified',{}); seen={k:v for k,v in sent.items() if stamp(v) and now-stamp(v)<dt.timedelta(days=90)}
+    d=load(ROOT/'.center-full.json',{}); s=load(CACHE,{}); now=dt.datetime.now(UTC); sent=s.get('notified',{}); seen={k:v for k,v in sent.items() if stamp(v) and now-stamp(v)<dt.timedelta(days=90)}
     if not s.get('last_run') or d.get('audit',{}).get('good',0)==0: return
     alerts={}
     for c in d['cards']:

@@ -1,3 +1,15 @@
+# VIGIROK V5.0 RC2 — Version candidate
+
+**Ne pas fusionner avec main avant validation.**
+
+Correctif RC2 : 80 % du budget CVE réservé aux publications récentes si les deux files sont pleines ; références complémentaires RHSA/GLSA avec provenance et rotation ; normalisation des identifiants NVD/KEV ; glossaire réseau prudent ; index compact et détails par lots de 40 chargés à la demande ; rapports décisionnels ; contrôle de cohérence des fichiers produits.
+
+Limites : les versions corrigées ne sont pas déduites d'un statut `unaffected`. Les références et solutions disponibles restent celles publiées par les autorités ; l'enrichissement ne garantit pas des correctifs pour chaque CVE. Les nouveaux accès RHSA/GLSA et la traduction réelle doivent être validés dans Actions. Le moteur de notification et la branche de mémoire en production restent à tester. Les 90 jours sont une limite de l'historique actif, pas une suppression des commits Git anciens. La recherche CVE du centre porte sur l'identifiant, le titre, les catégories et les produits indexés, pas sur l'intégralité des descriptions. Les rapports glissants ne garantissent pas 30 jours de collecte continue.
+
+Le ZIP RC2 contient seulement les fichiers à remplacer. Voir LIRE-MOI.txt.
+
+---
+
 # VIGIROK 5.0 — Centre de décision cyber
 
 **Version candidate à valider sur une branche dédiée.** Veille publique indépendante, sans inventaire ni données personnelles/institutionnelles, sans API d’IA externe. La V4.3 reste accessible tant que `main` n'est pas modifiée.
