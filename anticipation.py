@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CyberWatch 76 V4.2 — mesures distinctes de fiabilité, couverture et pression publiques."""
+"""VIGIROK V4.2 — mesures distinctes de fiabilité, couverture et pression publiques."""
 import collections, csv, datetime as dt, gzip, html, io, json, math, os, re, statistics, sys, urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
@@ -95,7 +95,7 @@ def fetch_epss(ids,old,now):
     day=now.date().isoformat(); prev=old.get('epss',{})
     if prev.get('ok') and prev.get('attempt')==day and ids.issubset(set(prev.get('queried',[]))): return prev
     try:
-        req=urllib.request.Request(EPSS_URL,headers={'User-Agent':'CyberWatch76/4 public EPSS reader'})
+        req=urllib.request.Request(EPSS_URL,headers={'User-Agent':'VIGIROK/4 public EPSS reader'})
         with urllib.request.urlopen(req,timeout=35) as f: raw=f.read(40_000_001)
         if len(raw)>40_000_000: raise ValueError('CSV too large')
         with gzip.GzipFile(fileobj=io.BytesIO(raw)) as z:
@@ -297,7 +297,7 @@ def decision_cards(s):
 
 def render(s):
     recent=s['recent']; health=s['health']; radar=s['radar']; eps=s['epss']; confidence=s['confidence']; levels=[sum(r['priority']==i for r in recent) for i in range(4)]
-    out=['<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b1220"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"><title>CyberWatch 76 · Anticipation</title><style>'+CSS+'</style></head><body><main><header><a class="back" href="./index.html">← Veille classique</a><p class="eyebrow">CYBERWATCH 76 / V4.2</p><h1>Anticipation cyber</h1><p class="muted">Veille publique autonome · génération '+esc(local(s['now']))+' (Paris) · collecte '+esc(local(s['last_run']))+'</p></header>']
+    out=['<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b1220"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"><title>VIGIROK · Anticipation</title><style>'+CSS+'</style></head><body><main><header><a class="back" href="./index.html">← Veille classique</a><p class="eyebrow">VIGIROK / V4.2</p><h1>Anticipation cyber</h1><p class="muted">Veille publique autonome · génération '+esc(local(s['now']))+' (Paris) · collecte '+esc(local(s['last_run']))+'</p></header>']
     out.append('<nav class="nav">'+''.join(f'<a href="#{a}">{b}</a>' for a,b in [('bulletin','Bulletin 24 h'),('coverage','Angles morts'),('radar','Radar'),('signals','Signaux'),('changes','Évolutions'),('contradictions','Divergences')])+'</nav>')
     if s['good']<s['total'] or not eps.get('ok') or not s['comparable']:
         out.append('<p class="notice">'+('Collecte à vérifier : au moins une source présente une anomalie. ' if s['good']<s['total'] else '')+('EPSS indisponible : aucune estimation récente utilisée. ' if not eps.get('ok') else '')+('Pas assez de recul pour mesurer les aggravations de façon fiable. ' if not s['comparable'] else '')+'Ces résultats ne prouvent pas l’absence de menace.</p>')
@@ -362,10 +362,10 @@ def render(s):
     out.append(f'<p class="muted">{len(s["signals"])} signaux au total (plusieurs signaux peuvent concerner une CVE).</p></section><section class="panel" id="changes"><h2>Aggravations & historique observé</h2><p>Cette rubrique signale les failles connues devenues plus préoccupantes depuis une collecte précédente : exploitation confirmée, gravité revue à la hausse ou probabilité d’exploitation en augmentation.</p>'+advice('Réexaminer la priorité des alertes concernées et vérifier les mesures prévues.')+expert('<p>Comparaison entre collectes rapprochées : ajout KEV, augmentation CVSS à version et émetteur identiques, hausse EPSS ≥ 10 points. Aucune aggravation inférée lors d’une initialisation ou si une source requise est dégradée. Historique 30 jours, dépendant du cache GitHub.</p>')+'')
     if not s['history']: out.append('<p>Pas encore d’aggravation historisée. Une absence de données antérieures n’équivaut pas à une absence de changement.</p>')
     for x in reversed(s['history'][-150:]): out.append('<article class="item">'+link(x['url'],x['cve']+' · '+x['title'])+'<p class="warn">'+esc(' ; '.join(x['changes']))+'</p><small>Observé le '+esc(local(x['time']))+'</small></article>')
-    out.append('</section><section class="panel" id="contradictions"><h2>Divergences & limites de preuve</h2><p>Lorsque des organismes attribuent des notes de gravité différentes à une même faille, CyberWatch les signale. Cela ne signifie pas automatiquement qu’une source a tort.</p>'+advice('Consulter les deux évaluations et leurs conditions avant de retenir une priorité.')+expert('<p>Le module compare les scores CVSS de même version provenant d’émetteurs distincts tels que référencés par NVD. Une différence peut refléter un contexte ou un vecteur différent, pas nécessairement une erreur. Les plages de versions et les affirmations d’exploitation par éditeur ne sont pas structurées : leur comparaison automatique reste à développer. CVE disposant de métriques détaillées : '+str(s['metrics_covered'])+'/'+str(s['cves'])+'. L’absence de signal ne signifie pas accord des sources.</p>'))
+    out.append('</section><section class="panel" id="contradictions"><h2>Divergences & limites de preuve</h2><p>Lorsque des organismes attribuent des notes de gravité différentes à une même faille, VIGIROK les signale. Cela ne signifie pas automatiquement qu’une source a tort.</p>'+advice('Consulter les deux évaluations et leurs conditions avant de retenir une priorité.')+expert('<p>Le module compare les scores CVSS de même version provenant d’émetteurs distincts tels que référencés par NVD. Une différence peut refléter un contexte ou un vecteur différent, pas nécessairement une erreur. Les plages de versions et les affirmations d’exploitation par éditeur ne sont pas structurées : leur comparaison automatique reste à développer. CVE disposant de métriques détaillées : '+str(s['metrics_covered'])+'/'+str(s['cves'])+'. L’absence de signal ne signifie pas accord des sources.</p>'))
     for x in s['divergences']: out.append('<article class="item">'+link(x['url'],x['cve'])+'<p>'+esc(x['text'])+'</p></article>')
     if not s['divergences']: out.append('<p>Aucune différence de score détectée parmi les évaluations comparables disponibles. Cela ne garantit pas que toutes les sources sont d’accord.</p>')
-    out.append('</section><footer>CyberWatch 76 V4.2 · Informations publiques uniquement. Traductions automatiques à vérifier auprès des sources. Ne pas utiliser pour conclure à l’exposition réelle d’un SI. Les décisions et corrections nécessitent une validation technique. Le présent rapport est régénéré lors des collectes ; vérifiez son horodatage.</footer></main></body></html>')
+    out.append('</section><footer>VIGIROK V4.2 · Informations publiques uniquement. Traductions automatiques à vérifier auprès des sources. Ne pas utiliser pour conclure à l’exposition réelle d’un SI. Les décisions et corrections nécessitent une validation technique. Le présent rapport est régénéré lors des collectes ; vérifiez son horodatage.</footer></main></body></html>')
     return ''.join(out)
 
 def selftest():
@@ -422,7 +422,7 @@ def main():
     # Inject a link only in the published copy. The original interface remains intact.
     index=SITE/'index.html'; text=index.read_text(encoding='utf-8'); marker='id="cw-anticipation"'
     if marker not in text:
-        nav='<div id="cw-anticipation" style="padding:12px;margin:12px auto;max-width:1100px"><a href="./anticipation.html" style="display:block;padding:14px;border:1px solid #5eead4;border-radius:12px;color:#5eead4;text-decoration:none;font-weight:bold">✦ CyberWatch V4.2 · Radar, bulletin et anticipation →</a></div>'
+        nav='<div id="cw-anticipation" style="padding:12px;margin:12px auto;max-width:1100px"><a href="./anticipation.html" style="display:block;padding:14px;border:1px solid #5eead4;border-radius:12px;color:#5eead4;text-decoration:none;font-weight:bold">✦ VIGIROK V4.2 · Radar, bulletin et anticipation →</a></div>'
         text,n=re.subn(r'(<main\b[^>]*>)',lambda m:m.group(0)+nav,text,count=1,flags=re.I)
         if not n: text,n=re.subn(r'(<body\b[^>]*>)',lambda m:m.group(0)+nav,text,count=1,flags=re.I)
         if not n: raise ValueError('Point insertion index non trouvé')

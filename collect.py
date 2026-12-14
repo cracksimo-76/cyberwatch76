@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CyberWatch 76 — collecte des bulletins publics."""
+"""VIGIROK — collecte des bulletins publics."""
 import concurrent.futures, datetime as dt, email.utils, html, http.server, json, os, re, threading, time, urllib.parse, urllib.request, webbrowser, xml.etree.ElementTree as ET
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent
@@ -42,7 +42,7 @@ def date(s):
 def plain(s): return re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]*>', ' ', s or ''))).strip()
 def safeurl(s): return s if urllib.parse.urlparse(s).scheme in ('https','http') and urllib.parse.urlparse(s).netloc else ''
 def fetch(url):
- req=urllib.request.Request(url,headers={'User-Agent':'CyberWatch76/1.0 (security bulletin reader)','Accept':'application/json, application/rss+xml, application/atom+xml, application/xml, text/xml, */*'})
+ req=urllib.request.Request(url,headers={'User-Agent':'VIGIROK/1.0 (security bulletin reader)','Accept':'application/json, application/rss+xml, application/atom+xml, application/xml, text/xml, */*'})
  with urllib.request.urlopen(req,timeout=22) as r:
   data=r.read(30_000_001)
   if len(data)>30_000_000: raise ValueError('Réponse trop volumineuse')
