@@ -29,12 +29,12 @@ jobs:
         run: |
           python3 -m pip install --disable-pip-version-check argostranslate==1.11.0
           python3 translate_fr.py
-      - name: Générer le radar et le bulletin V4.2
+      - name: Générer le radar et le bulletin V4.3
         timeout-minutes: 4
         run: |
           python3 anticipation.py
           test -s site/anticipation.html
-          grep -Fq "VIGIROK / V4.2" site/anticipation.html
+          grep -Fq "VIGIROK / V4.3" site/anticipation.html
       - uses: actions/cache/save@v4
         with:
           path: .cache
