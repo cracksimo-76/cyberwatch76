@@ -1,5 +1,5 @@
 """Real browser checks against local generated public content, no external browser calls."""
-import functools, http.server, json, os, shutil, socket, subprocess, threading, time, urllib.request
+import functools, http.server, json, os, shutil, socket, subprocess, threading, time, urllib.request, urllib.error
 from pathlib import Path
 
 SITE=Path(__file__).resolve().parent/'site'
@@ -27,15 +27,24 @@ def run():
     origin=f'http://127.0.0.1:{port}'; base=f'http://127.0.0.1:{server.server_port}'
     def call(path,body=None,method=None):
         req=urllib.request.Request(origin+path,data=None if body is None else json.dumps(body).encode(),headers={'Content-Type':'application/json'},method=method)
-        with urllib.request.urlopen(req,timeout=40) as res:return json.load(res).get('value')
+        try:
+            with urllib.request.urlopen(req,timeout=40) as res:return json.load(res).get('value')
+        except urllib.error.HTTPError as exc:
+            try:message=json.loads(exc.read()).get('value',{}).get('message','')
+            except Exception:message=''
+            raise RuntimeError(f'ChromeDriver {path}: HTTP {exc.code} {message[:500]}') from exc
     sid=None
     try:
         wait(lambda:call('/status').get('ready'))
-        capabilities={'browserName':'chrome','goog:chromeOptions':{'args':['--headless=new','--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost','--window-size=1280,900']}}
+        capabilities={'browserName':'chrome','goog:chromeOptions':{'args':['--headless=new','--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1','--window-size=1280,900']}}
         session=call('/session',{'capabilities':{'alwaysMatch':capabilities}})
         sid=session['sessionId']; path='/session/'+sid
         def js(script,*args):return call(path+'/execute/sync',{'script':script,'args':list(args)})
         def cdp(cmd,params):return call(path+'/goog/cdp/execute',{'cmd':cmd,'params':params})
+        # Confirm the local HTTP server is ready; block external HTTPS fetches in the page.
+        with urllib.request.urlopen(base+'/center.html',timeout=5) as res:assert res.status==200
+        cdp('Network.enable',{})
+        cdp('Network.setBlockedURLs',{'urls':['https://*']})
         call(path+'/url',{'url':base+'/center.html'})
         wait(lambda:js("return document.querySelectorAll('#kpis .kpi').length===4"))
         assert js("return document.querySelector('#status').textContent.includes('Collecte')")
