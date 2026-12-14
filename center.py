@@ -1,5 +1,5 @@
 """VIGIROK 5: decision center, public-only memory and auditable rules."""
-import collections, datetime as dt, json, os, sys, hashlib, shutil
+import collections, datetime as dt, json, os, sys, hashlib, shutil, re
 from pathlib import Path
 from anticipation import stamp, number, health, save, load, CVE, UTC, eps_fresh
 from enrich import enrich
@@ -63,7 +63,7 @@ def memory(cards,old,good,now):
     recent=[c for c in cards if c['recent']]; hour=now.replace(minute=0,second=0,microsecond=0).isoformat(); perimeter=sorted(good)
     snapshots=[s for s in old.get('snapshots',[]) if stamp(s.get('hour')) and now-stamp(s['hour'])<=dt.timedelta(days=90) and s['hour']!=hour]
     snapshots.append({'hour':hour,'recent':len(recent),'kev':sum(c['kev'] for c in recent),'critical':sum(c['score'] is not None and c['score']>=9 and not c['kev'] for c in recent),'healthy':len(good),'configured':len(old.get('configured',[])),'perimeter':perimeter})
-    return {'version':1,'history_schema':SCHEMA,'kev_catalog':catalog if 'CISA – KEV' in good else None,'last_run':now.isoformat(),'good':perimeter,'records':new,'events':history,'snapshots':snapshots,'notified':old.get('notified',{})},events,comparable
+    return {'version':1,'history_schema':SCHEMA,'kev_catalog':catalog if 'CISA – KEV' in good else None,'last_run':now.isoformat(),'good':perimeter,'records':new,'events':history,'snapshots':snapshots,'notified':old.get('notified',{}),'pending_alerts':old.get('pending_alerts',{})},events,comparable
 
 def write_site(payload):
     # Keep full payload out of Pages; reports and notifications consume it locally.
@@ -82,18 +82,35 @@ def write_site(payload):
         save(directory/f'{i//40}.json',{'generated':payload['generated'],'cards':payload['cards'][i:i+40]})
     save(SITE/'center.json',{**payload,'cards':compact})
 
+def cert_observations(data,old,good,now,comparable):
+    previous=old.get('cert_seen',{})
+    known={k:v for k,v in previous.items() if stamp(v) and now-stamp(v)<=dt.timedelta(days=90)}
+    new=[]
+    for r in data['items']:
+        if r.get('source')!='CERT-FR' or r.get('kind') not in ('Alerte CERT-FR','Avis CERT-FR'):continue
+        match=re.fullmatch(r'https://(?:www\.)?cert\.cyber\.gouv\.fr/(?:alerte|avis)/(CERTFR-\d{4}-(?:ALE|AVI)-\d+)/?',r.get('url',''),re.I)
+        date=stamp(r.get('date'))
+        if not match or not date or date>now or now-date>dt.timedelta(days=90):continue
+        key=match[1].upper()
+        if comparable and 'cert_seen' in old and 'CERT-FR' in good and 'CERT-FR' in old.get('good',[]) and key not in previous and now-date<=dt.timedelta(days=1):
+            new.append({'id':key,'kind':r['kind'],'date':date.isoformat()})
+        known[key]=date.isoformat()
+    return known,new
+
 def run(offline=False):
     data=load(SITE/'data.json',{}); assert isinstance(data.get('items'),list) and 'sources' in data
     now=dt.datetime.now(UTC); ant=load(ROOT/'.cache'/'anticipation-v1.json',{}); old=load(CACHE,{})
     cards,good=cards_from(data,ant.get('epss',{}),now); info=enrich(cards,now,offline)
     intelligence=collect_intelligence(now,offline)
     state,events,comparable=memory(cards,old,good,now)
+    state['cert_seen'],new_cert=cert_observations(data,old,good,now,comparable)
     state['configured']=data.get('configured',[]); state['snapshots'][-1]['configured']=len(state['configured'])
     recent=[c for c in cards if c['recent']]; sources=health(data,now,{})
     # explicit coverage per field, never an invented completeness score
     audit={'sources':sources,'good':len(good),'total':len(sources),'translation':data.get('translation_fr',{}),'enrichment':info,'recent_records':sum(bool(c['record']) for c in recent),'recent_affected':sum(any(x.get('versions') for x in (c['record'] or {}).get('affected',[])) for c in recent),'recent_measures':sum(bool((c['record'] or {}).get('solutions') or (c['record'] or {}).get('workarounds') or c['action']) for c in recent),'baseline':comparable,'history_hours':len(state['snapshots']),'epss_fresh':eps_fresh(ant.get('epss',{}),now)}
     payload={'version':'5.0','release':'RC3','generated':now.isoformat(),'collection':data.get('last_run'),'counts':{'recent':len(recent),'kev':sum(c['kev'] for c in recent),'critical':sum(c['score'] is not None and c['score']>=9 and not c['kev'] for c in recent),'p2':sum(c['priority']=='P2' for c in recent),'unknown':sum(c['priority']=='NQ' for c in recent)},'audit':audit,'events':state['events'],'new_events':events,'snapshots':state['snapshots'],'cards':cards,'technologies':data.get('technologies',[]),'campaigns':[{'title':r.get('title_fr') or r.get('title'),'url':r.get('url'),'source':r['source'],'date':r.get('date')} for r in data['items'] if r['source'] in ('CERT-FR','CERT-EU') and any(w in (r.get('title','')+' '+r.get('description','')).lower() for w in ('ransomware','rançongiciel','campagne','campaign'))][:60]}
     payload['intelligence']=intelligence
+    payload['new_cert']=new_cert
     write_site(payload); save(CACHE,state)
     print(f'V5 : {len(cards)} CVE, {len(recent)} sur 24 h, {len(events)} changements, {len(good)} sources OK')
     return payload

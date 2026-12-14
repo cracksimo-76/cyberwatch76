@@ -124,6 +124,35 @@ class IntelligenceTests(unittest.TestCase):
     import intelligence
     with self.assertRaises(ValueError):intelligence.parse('CERT-EU — Threat intelligence',b'<rss><channel/></rss>',NOW)
 
+class NotificationQueueTests(unittest.TestCase):
+ def test_queue_bounded_and_no_duplicate(self):
+    import notify
+    generated=NOW.isoformat()
+    d={'generated':generated,'audit':{'baseline':True,'good':2},'cards':[{'cve':f'CVE-2025-{10000+i}','recent':True,'first_seen':generated,'kev':False,'score':7.5} for i in range(30)],'new_events':[],'new_cert':[]}
+    s={'last_run':generated,'good':['NIST – NVD','CERT-FR']}
+    seen,pending,batch=notify.build_queue(d,s,NOW)
+    self.assertEqual(len(batch),25);self.assertEqual(len(pending),30)
+    s['notified']={k:generated for k,_ in batch};s['pending_alerts']=pending
+    d['cards']=[]
+    _,pending,batch2=notify.build_queue(d,s,NOW)
+    self.assertEqual(len(batch2),5);self.assertEqual(len(pending),5)
+ def test_baseline_and_source_gate(self):
+    import notify
+    d={'generated':NOW.isoformat(),'audit':{'baseline':False,'good':1},'cards':[],'new_events':[],'new_cert':[{'id':'CERTFR-2026-ALE-001','kind':'Alerte CERT-FR'}]}
+    s={'last_run':NOW.isoformat(),'good':['CERT-FR']}
+    self.assertFalse(notify.build_queue(d,s,NOW)[2])
+    d['audit']['baseline']=True
+    self.assertEqual(len(notify.build_queue(d,s,NOW)[2]),1)
+    s['good']=[]
+    self.assertFalse(notify.build_queue(d,s,NOW)[2])
+ def test_cert_new_and_no_initial_flood(self):
+    f=fixture();f['items'].append({'source':'CERT-FR','kind':'Alerte CERT-FR','url':'https://cert.cyber.gouv.fr/alerte/CERTFR-2026-ALE-001/','date':NOW.isoformat()})
+    known,new=center.cert_observations(f,{}, {'CERT-FR'},NOW,False)
+    self.assertFalse(new);self.assertIn('CERTFR-2026-ALE-001',known)
+    old={'cert_seen':{},'good':['CERT-FR']}
+    _,new=center.cert_observations(f,old,{'CERT-FR'},NOW,True)
+    self.assertEqual(len(new),1)
+
 def validate_site(site):
     index=json.loads((site/'center.json').read_text());expected={c['cve']:c['shard'] for c in index['cards']};actual={}
     assert len(expected)==len(index['cards']), 'duplicate index'
