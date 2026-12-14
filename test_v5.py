@@ -115,6 +115,15 @@ class CatalogTests(unittest.TestCase):
     with self.assertRaises(ValueError):collect.merge_source(old,'CISA – KEV',new[:2])
     self.assertEqual(len(old),11)
 
+class IntelligenceTests(unittest.TestCase):
+ def test_dedicated_feed_filters_wrong_domain(self):
+    import intelligence
+    xml=b'<rss version="2.0"><channel><item><title>Fixture</title><link>https://cert.cyber.gouv.fr/cti/fixture/</link><pubDate>Thu, 01 Jan 2026 10:00:00 GMT</pubDate></item><item><title>Other</title><link>https://example.org/cti/fixture/</link><pubDate>Thu, 01 Jan 2026 10:00:00 GMT</pubDate></item></channel></rss>'
+    self.assertEqual(len(intelligence.parse('CERT-FR — Menaces cyber',xml,NOW)),1)
+ def test_invalid_intelligence_feed(self):
+    import intelligence
+    with self.assertRaises(ValueError):intelligence.parse('CERT-EU — Threat intelligence',b'<rss><channel/></rss>',NOW)
+
 def validate_site(site):
     index=json.loads((site/'center.json').read_text());expected={c['cve']:c['shard'] for c in index['cards']};actual={}
     assert len(expected)==len(index['cards']), 'duplicate index'

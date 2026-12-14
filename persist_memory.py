@@ -32,6 +32,8 @@ def persist(directory,cwd):
         raise RuntimeError('Cannot read public memory branch')
     for name,data in content.items(): (cwd/name).write_bytes(data)
     g('add','--',*FILES)
+    tracked=set(g('ls-files').stdout.splitlines())
+    if tracked!=set(FILES): raise RuntimeError('Unexpected files on public memory branch')
     diff=g('diff','--cached','--quiet',check=False)
     if diff.returncode==1:
         g('commit','-m','Update public cyber observation history')

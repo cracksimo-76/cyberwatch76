@@ -28,6 +28,13 @@ def make(data,days):
     for c in cards[:25]:
         story.append(KeepTogether([p(c['cve']+'  |  '+c['priority']+'  |  CVSS '+str(c['score'] if c['score'] is not None else 'N/D'),'Heading3'),p(c['title'][:210]),p(c['reason'],'SmallV'),p('https://www.cve.org/CVERecord?id='+c['cve'],'SmallV')]))
     story += [p('Changements observés (20 derniers au maximum)','Heading2')]+[p(e['cve']+' : '+' ; '.join(e['changes']),'SmallV') for e in events[-20:]]+[p('Aucun changement observé dans les données disponibles.' if not events else 'Consulter la chronologie complète dans VIGIROK.','SmallV')]
+    intel=data.get('intelligence',{})
+    story += [PageBreak(),p('Renseignement cyber stratégique','Title'),p('Publications officielles, distinctes des statistiques CVE. Les rapports peuvent décrire plusieurs événements et ne constituent pas un décompte d’attaques.')]
+    for source in intel.get('sources',[]):story.append(p(source['name']+' : '+source['status'],'SmallV'))
+    intel_rows=[r for r in intel.get('items',[]) if stamp(r.get('date')) and cutoff<=stamp(r['date'])<=now]
+    for r in intel_rows[:10]:
+        story.append(KeepTogether([p(r['title'],'Heading3'),p(r['source']+' | '+r['date'][:10]+' | '+('Original anglais' if r.get('lang')=='en' else 'Français'),'SmallV'),p(r['url'],'SmallV')]))
+    if not intel_rows:story.append(p('Aucun rapport récupéré dans la période demandée. Cela ne démontre pas une absence de menace.'))
     def footer(canvas,doc):
         w,h=A4;canvas.setStrokeColor(TEAL);canvas.line(42,h-26,w-42,h-26);canvas.setFont('Helvetica',8);canvas.setFillColor(MUTED);canvas.drawString(42,25,'VIGIROK  |  Veille publique  |  Rapport automatique');canvas.drawRightString(w-42,25,str(doc.page))
     SimpleDocTemplate(str(path),pagesize=A4,rightMargin=43,leftMargin=43,topMargin=42,bottomMargin=42,title=f'VIGIROK - {days} jours',author='VIGIROK').build(story,onFirstPage=footer,onLaterPages=footer)
