@@ -129,6 +129,17 @@ def editor_refs(row,raw):
  if root.tag!='glsa' or root.get('id')!=expected: raise ValueError('GLSA mismatch')
  return sorted({c.upper() for x in root.findall('.//references/uri') for c in CVE.findall(' '.join([x.get('link',''),''.join(x.itertext())]))})
 
+def redhat_refs(row):
+ # Red Hat documents the CSAF API endpoint without a file suffix.
+ m=re.fullmatch(r'https://access\.redhat\.com/errata/(RHSA-\d{4}:\d+)',row['url'])
+ if not m: raise ValueError('URL RHSA inattendue')
+ base='https://access.redhat.com/hydra/rest/securitydata/csaf/'+m[1]
+ # Keep the older representation as a bounded fallback, validating the advisory ID.
+ for url in (base,base+'.json'):
+  try: return editor_refs(row,fetch(url)),url
+  except Exception as exc: last=exc
+ raise last
+
 def attach_editor_refs(source,rows):
  # Fixed hosts, bounded number of requests, reuse successful prior mappings for 24h.
  if source not in ('Red Hat Security','Gentoo Security'): return ''
@@ -142,9 +153,7 @@ def attach_editor_refs(source,rows):
   else: pending.append(r)
  def one(r):
   if source=='Red Hat Security':
-   m=re.fullmatch(r'https://access\.redhat\.com/errata/(RHSA-\d{4}:\d+)',r['url'])
-   if not m: raise ValueError('URL RHSA inattendue')
-   url='https://access.redhat.com/hydra/rest/securitydata/csaf/'+m[1]+'.json'
+   return redhat_refs(r)
   else:
    m=re.fullmatch(r'https://security\.gentoo\.org/glsa/(\d{6}-\d{2})',r['url'])
    if not m: raise ValueError('URL GLSA inattendue')

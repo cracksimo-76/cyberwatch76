@@ -22,6 +22,30 @@ def glossary(original,translated):
         translated=re.sub(r'\binterrupteur\b','commutateur',translated,flags=re.I)
     return translated
 
+# Common public software names. This is a linguistic glossary, not an inventory.
+PRODUCT = re.compile(r'(?<![\w-])(?:Vite|Vitejs|JavaScript|TypeScript|Node\.js|React|Vue\.js|Nuxt|Kubernetes|Docker|Linux|OpenSSL|OpenSSH|PostgreSQL|Redis|WordPress|GitHub|GitLab|Python|Rust|Firefox|Chromium|Android)(?![\w-])')
+def translation_valid(original, translated):
+    if not isinstance(translated,str) or not translated.strip(): return False
+    if set(CVE.findall(original.upper())) != set(CVE.findall(translated.upper())): return False
+    return set(PRODUCT.findall(original)).issubset(set(PRODUCT.findall(translated)))
+
+def translate_safe(original, translator):
+    # Mask proper names when possible; if markers are altered, retry unmasked.
+    names=[]
+    def mask(m):
+        names.append(m.group())
+        return ' VIGIROKPROTECTED%04dTOKEN ' % (len(names)-1)
+    if 'VIGIROKPROTECTED' not in original:
+        masked=PRODUCT.sub(mask,original)
+        if names:
+            translated=translator(masked).strip()
+            for i,name in enumerate(names):
+                translated=translated.replace('VIGIROKPROTECTED%04dTOKEN' % i,name)
+            translated=glossary(original,translated)
+            if 'VIGIROKPROTECTED' not in translated and translation_valid(original,translated): return translated
+    translated=glossary(original,translator(original).strip())
+    return translated if translation_valid(original,translated) else ''
+
 def run():
     data = json.loads(DATA.read_text(encoding='utf-8'))
     try: cache = json.loads(CACHE.read_text(encoding='utf-8'))
@@ -33,8 +57,8 @@ def run():
     import datetime as dt
     cutoff = (dt.datetime.now(dt.timezone.utc)-dt.timedelta(days=7)).isoformat()
     rows.sort(key=lambda r: (r.get('date','') < cutoff))
-    keys = {key(r[f]) for r in rows for f in FIELDS if r.get(f)}
-    cache = {k:v for k,v in cache.items() if k in keys and isinstance(v,str) and v}
+    originals = {key(r[f]):r[f] for r in rows for f in FIELDS if r.get(f)}
+    cache = {k:glossary(originals[k],v) for k,v in cache.items() if k in originals and translation_valid(originals[k],v)}
     pending = [r for r in rows if any(r.get(f) and key(r[f]) not in cache for f in FIELDS)]
     error = None
     if pending:
@@ -53,8 +77,8 @@ def run():
                     if not s or key(s) in cache: continue
                     if time.monotonic() >= deadline: break
                     # Preserve original and skip suspect CVE transformations.
-                    t=glossary(s,tr.translate(s,'en','fr').strip())
-                    if t and set(CVE.findall(s.upper())) == set(CVE.findall(t.upper())):
+                    t=translate_safe(s,lambda text:tr.translate(text,'en','fr'))
+                    if t:
                         cache[key(s)]=t
                 if time.monotonic() >= deadline: break
         except Exception as exc:
@@ -63,6 +87,7 @@ def run():
     for r in rows:
         for f in FIELDS:
             if r.get(f) and key(r[f]) in cache: r[f+'_fr']=cache[key(r[f])]
+            else: r.pop(f+'_fr',None)
     complete=sum(all(not r.get(f) or r.get(f+'_fr') for f in FIELDS) for r in rows)
     data['translation_fr']={'complete':complete,'total':len(rows),'error':error}
     save(CACHE,cache)

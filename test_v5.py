@@ -81,6 +81,24 @@ class RC3Tests(unittest.TestCase):
     f=fixture();f['items']=[];rows,g=center.cards_from(f,{},NOW);old,_,_=center.memory(rows,{},g,NOW)
     rows,g=center.cards_from(fixture(),{},NOW);_,events,_=center.memory(rows,old,g,NOW+dt.timedelta(hours=1));self.assertEqual(len(events),1);self.assertEqual(events[0]['cve'],C)
 
+class QualityTests(unittest.TestCase):
+ def test_redhat_documented_endpoint(self):
+    row={'source':'Red Hat Security','url':'https://access.redhat.com/errata/RHSA-2026:1234'}
+    raw=json.dumps({'document':{'tracking':{'id':'RHSA-2026:1234'}},'vulnerabilities':[{'cve':C}]}).encode()
+    with patch.object(collect,'fetch',return_value=raw) as fetch:
+      refs,url=collect.redhat_refs(row);self.assertEqual(refs,[C]);self.assertTrue(url.endswith('RHSA-2026:1234'));fetch.assert_called_once_with(url)
+    with patch.object(collect,'fetch',side_effect=[OSError('unavailable'),raw]):
+      self.assertTrue(collect.redhat_refs(row)[1].endswith('.json'))
+ def test_product_name_protected(self):
+    import translate_fr as tr
+    self.assertFalse(tr.translation_valid('Vite is affected','Les puces sont affectées'))
+    self.assertTrue(tr.translation_valid('Vite is affected','Vite est affecté'))
+    self.assertIn('Vite',tr.translate_safe('Vite is affected',lambda s:s.replace('is affected','est affecté')))
+    self.assertEqual(tr.translate_safe('Vite is affected',lambda s:'Les puces sont affectées'),'')
+ def test_cve_protected(self):
+    import translate_fr as tr
+    self.assertFalse(tr.translation_valid('Vite '+C,'Vite '+C2))
+
 def validate_site(site):
     index=json.loads((site/'center.json').read_text());expected={c['cve']:c['shard'] for c in index['cards']};actual={}
     assert len(expected)==len(index['cards']), 'duplicate index'
@@ -89,7 +107,7 @@ def validate_site(site):
         for c in d['cards']:
             assert c['cve'] not in actual,'duplicate detail';actual[c['cve']]=int(path.stem)
     assert expected==actual,'index/detail mismatch'
-    print(f'RC2: {len(actual)} fiches indexées et vérifiées.')
+    print(f'V5: {len(actual)} fiches indexées et vérifiées.')
 if __name__=='__main__':
  import sys
  if '--validate-site' in sys.argv:validate_site(Path(__file__).resolve().parent/'site')
