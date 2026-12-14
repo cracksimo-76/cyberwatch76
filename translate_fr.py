@@ -22,10 +22,10 @@ def run():
     rows = [r for r in data['items'] if r['source'] != 'CERT-FR']
     rows.sort(key=lambda r: r.get('date',''), reverse=True)
     rows.sort(key=lambda r: RANK.get(r.get('priority'), 6))
-    # First cover the default seven-day view; then progressively backfill older records.
+    # Prioritize critical or exploited records even outside seven days; then backfill older noncritical records.
     import datetime as dt
     cutoff = (dt.datetime.now(dt.timezone.utc)-dt.timedelta(days=7)).isoformat()
-    rows.sort(key=lambda r: (r.get('date','') < cutoff))
+    rows.sort(key=lambda r: (r.get('date','') < cutoff and RANK.get(r.get('priority'),6)>2))
     keys = {key(r[f]) for r in rows for f in FIELDS if r.get(f)}
     cache = {k:v for k,v in cache.items() if k in keys and isinstance(v,str) and v}
     pending = [r for r in rows if any(r.get(f) and key(r[f]) not in cache for f in FIELDS)]

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""VIGIROK V4.2 — mesures distinctes de fiabilité, couverture et pression publiques."""
+"""VIGIROK V4.3 — mesures distinctes de fiabilité, couverture et pression publiques."""
 import collections, csv, datetime as dt, gzip, html, io, json, math, os, re, statistics, sys, urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
@@ -15,7 +15,7 @@ CORE=('CERT-FR','CISA – KEV','NIST – NVD','Microsoft – MSRC','CERT-EU')
 # Public reference plan, not an inventory, not a census of worldwide sources.
 PLAN=CORE+('Apple Security','Android Security','Cisco PSIRT','Fortinet PSIRT',
            'Broadcom Security','Citrix Security','WordPress Security','Apache HTTP Server',
-           'Linux distribution advisories','PHP Security')
+           'Debian Security','Ubuntu Security','PHP Security')
 HOURS=336
 MIN_WEEK=152 # ceil(90% of 168 hours)
 
@@ -245,7 +245,14 @@ def build(data,old,now,epss,tests_ok=True):
     connected=[x for x in PLAN if x in configured]
     coverage={'connected':connected,'missing':[x for x in PLAN if x not in configured],'total':len(PLAN),
               'score':round(100*len(connected)/len(PLAN))}
-    maturity,observed_hours=history_maturity(old,now,bool(rows) and set(CORE).issubset(good) and tests_ok)
+    # Start a comparable time series when the source perimeter changes; retain CVE history and volumes.
+    perimeter=sorted(configured | set(CORE))
+    previous_perimeter=old.get('pressure_perimeter',sorted(CORE))
+    perimeter_changed=previous_perimeter!=perimeter
+    maturity_input=old if not perimeter_changed else {k:v for k,v in old.items() if k not in ('observed_hours','first_observed_hour')}
+    maturity,observed_hours=history_maturity(maturity_input,now,bool(rows) and set(perimeter).issubset(good) and tests_ok)
+    editor_names={'Cisco PSIRT','Fortinet PSIRT','Debian Security','Ubuntu Security'}
+    editor_recent=sorted([r for r in rows if r.get('source') in editor_names and stamp(r.get('date')) and cutoff<=stamp(r['date'])<=now],key=lambda r:r['date'],reverse=True)
     quality=quality_metrics(recent)
     # A separate, non-normalized count of weighted CVEs, deduplicated across technologies.
     # Per-domain radar can count a CVE in more than one technology; do not sum it globally.
@@ -260,13 +267,13 @@ def build(data,old,now,epss,tests_ok=True):
     volumes={k:list(v)[-24:] for k,v in old.get('volumes',{}).items()}
     for r in h:
         if r['status']=='Collecte déclarée OK': volumes[r['name']]=(volumes.get(r['name'],[])+[r['count']])[-24:]
-    stats={'metrics_covered':sum(bool(g['metrics']) for g in groups.values()),'translation':data.get('translation_fr',{}),'confidence':confidence,'availability':availability,'format_ratio':format_ratio,'good':len(good),'total':len(h),'tests_ok':tests_ok,'rows':len(rows),'cves':len(groups),'epss':epss,'epss_covered':sum(number(eps_values.get(c),1) is not None for c in groups),'coverage_plan':coverage,'maturity':maturity,'quality':quality,'pressure':pressure,'comparable':comparable,'baseline':baseline,'recent':recent,'bulletins':bulletins,'signals':signals,'divergences':divergences,'events':events,'history':history,'radar':dict(radar),'health':h,'now':now.isoformat(),'last_run':data.get('last_run')}
-    return stats,{'last_run':now.isoformat(),'good':sorted(good),'cves':state,'epss':epss,'history':history,'volumes':volumes,'observed_hours':observed_hours,'first_observed_hour':maturity['first']}
+    stats={'editor_recent':editor_recent,'perimeter_changed':perimeter_changed,'metrics_covered':sum(bool(g['metrics']) for g in groups.values()),'translation':data.get('translation_fr',{}),'confidence':confidence,'availability':availability,'format_ratio':format_ratio,'good':len(good),'total':len(h),'tests_ok':tests_ok,'rows':len(rows),'cves':len(groups),'epss':epss,'epss_covered':sum(number(eps_values.get(c),1) is not None for c in groups),'coverage_plan':coverage,'maturity':maturity,'quality':quality,'pressure':pressure,'comparable':comparable,'baseline':baseline,'recent':recent,'bulletins':bulletins,'signals':signals,'divergences':divergences,'events':events,'history':history,'radar':dict(radar),'health':h,'now':now.isoformat(),'last_run':data.get('last_run')}
+    return stats,{'last_run':now.isoformat(),'good':sorted(good),'cves':state,'epss':epss,'history':history,'volumes':volumes,'observed_hours':observed_hours,'first_observed_hour':maturity['first'],'pressure_perimeter':perimeter}
 
-CSS=''' .decision{display:flex;flex-direction:column}.decision h3{min-height:2.5em}.decision .advice{margin-top:auto}.advice{border-left:3px solid #61d7ce;padding:8px 10px;background:#101b2c;border-radius:4px}.expert{margin:12px 0;border:1px solid #35465e;border-radius:9px;padding:4px 12px;color:#a7b8cc}.expert>div{padding-bottom:10px}.decision-grid{grid-template-columns:repeat(auto-fit,minmax(225px,1fr))!important}@media(max-width:500px){.decision-grid{grid-template-columns:1fr!important}} *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#0b1220;color:#e9f0fa;font:16px/1.5 system-ui,sans-serif}main{max-width:1180px;margin:auto;padding:20px}header{padding:18px 0 8px}h1{font-size:clamp(26px,5vw,43px);line-height:1.15;margin:8px 0}h2{font-size:22px;margin:0 0 12px}h3{font-size:17px;margin:0 0 7px}p{margin:8px 0}.eyebrow{font-size:12px;letter-spacing:2px;color:#67e8d5;font-weight:800}.muted,small{color:#a7b8cc}.nav{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}.nav a,.back{display:inline-block;padding:11px 14px;background:#1a293d;border:1px solid #35465e;border-radius:10px;text-decoration:none;color:#e9f0fa}a{color:#75e3dd;overflow-wrap:anywhere}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}.kpi,.panel,.item{background:#142135;border:1px solid #293b53;border-radius:15px;padding:15px;min-width:0}.panel{margin:16px 0;scroll-margin-top:12px}.num{font-size:32px;font-weight:800;display:block;line-height:1.2}.ok{color:#76e2c7}.warn{color:#ffcb82}.bad{color:#ff9292}.tag{display:inline-block;font-size:12px;padding:4px 8px;border:1px solid #42536a;border-radius:6px;margin:3px 4px 3px 0}.item{margin:8px 0;background:#101b2c;overflow-wrap:anywhere}summary{cursor:pointer;min-height:44px;padding:7px 0;font-weight:650}summary::marker{color:#75e3dd}.bar{height:9px;background:#293b53;border-radius:8px;overflow:hidden;margin:5px 0}.bar span{display:block;height:100%;background:#61d7ce}.old span{background:#899bb2}.row{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.notice{border-left:4px solid #ffcb82;padding:10px 12px;background:#302a23;border-radius:7px}.tablewrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:9px;border-bottom:1px solid #293b53;vertical-align:top}th{color:#a7b8cc}footer{margin:22px 0;color:#a7b8cc;font-size:13px}@media(max-width:500px){main{padding:12px}.panel{padding:12px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.num{font-size:26px}}@media print{body{background:white;color:black}main{max-width:none}.panel,.item,.kpi{background:white;border:1px solid #aaa;color:black;break-inside:avoid}.muted,small,a,.ok,.warn,.bad{color:#222}.nav,.back{display:none}}'''
+CSS=''' .decision{display:flex;flex-direction:column}.decision h3{min-height:2.5em}.decision .advice{margin-top:auto}.advice{border-left:3px solid #61d7ce;padding:8px 10px;background:#101b2c;border-radius:4px}.expert{margin:12px 0;border:1px solid #35465e;border-radius:9px;padding:4px 12px;color:#a7b8cc}.expert>div{padding-bottom:10px}.decision-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))!important}@media(max-width:1050px){.decision-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}.decision-grid>.decision:last-child{grid-column:1/-1}}@media(max-width:500px){.decision-grid{grid-template-columns:1fr!important}} *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#0b1220;color:#e9f0fa;font:16px/1.5 system-ui,sans-serif}main{max-width:1180px;margin:auto;padding:20px}header{padding:18px 0 8px}h1{font-size:clamp(26px,5vw,43px);line-height:1.15;margin:8px 0}h2{font-size:22px;margin:0 0 12px}h3{font-size:17px;margin:0 0 7px}p{margin:8px 0}.eyebrow{font-size:12px;letter-spacing:2px;color:#67e8d5;font-weight:800}.muted,small{color:#a7b8cc}.nav{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}.nav a,.back{display:inline-block;padding:11px 14px;background:#1a293d;border:1px solid #35465e;border-radius:10px;text-decoration:none;color:#e9f0fa}a{color:#75e3dd;overflow-wrap:anywhere}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}.kpi,.panel,.item{background:#142135;border:1px solid #293b53;border-radius:15px;padding:15px;min-width:0}.panel{margin:16px 0;scroll-margin-top:12px}.num{font-size:32px;font-weight:800;display:block;line-height:1.2}.ok{color:#76e2c7}.warn{color:#ffcb82}.bad{color:#ff9292}.tag{display:inline-block;font-size:12px;padding:4px 8px;border:1px solid #42536a;border-radius:6px;margin:3px 4px 3px 0}.item{margin:8px 0;background:#101b2c;overflow-wrap:anywhere}summary{cursor:pointer;min-height:44px;padding:7px 0;font-weight:650}summary::marker{color:#75e3dd}.bar{height:9px;background:#293b53;border-radius:8px;overflow:hidden;margin:5px 0}.bar span{display:block;height:100%;background:#61d7ce}.old span{background:#899bb2}.row{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.notice{border-left:4px solid #ffcb82;padding:10px 12px;background:#302a23;border-radius:7px}.tablewrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:9px;border-bottom:1px solid #293b53;vertical-align:top}th{color:#a7b8cc}footer{margin:22px 0;color:#a7b8cc;font-size:13px}@media(max-width:500px){main{padding:12px}.panel{padding:12px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.num{font-size:26px}}@media print{body{background:white;color:black}main{max-width:none}.panel,.item,.kpi{background:white;border:1px solid #aaa;color:black;break-inside:avoid}.muted,small,a,.ok,.warn,.bad{color:#222}.nav,.back{display:none}}'''
 
-def expert(text):
-    return '<details class="expert"><summary>Détails techniques et méthode de calcul</summary><div>'+text+'</div></details>'
+def expert(text,label="Détails techniques et méthode de calcul"):
+    return '<details class="expert"><summary>'+esc(label)+'</summary><div>'+text+'</div></details>'
 
 
 def advice(text):
@@ -283,32 +290,51 @@ def decision_cards(s):
         f=('Collecte à vérifier', f"{s['good']} sources sur {s['total']} passent les contrôles. Certaines informations peuvent manquer.", 'Consulter les angles morts et contrôler les sources concernées.','warn')
     if not s['tests_ok']: f=('Contrôles en échec','Les tests du moteur ont signalé un problème.','Vérifier les journaux avant de se fier au bulletin.','bad')
     coverage=('Couverture partielle' if p['missing'] else 'Plan raccordé',f"{len(p['connected'])} sources sur {p['total']} prévues sont raccordées directement. Cela ne mesure pas toutes les menaces mondiales.", 'Consulter directement les sources manquantes si nécessaire.' if p['missing'] else 'Réexaminer périodiquement le plan de veille.', 'warn' if p['missing'] else 'ok')
-    history=('Recul suffisant' if m['ready'] else 'Historique en construction',f"{m['good']} heures avec une collecte valide sur les 336 heures attendues en 14 jours.", 'Comparer les tendances avec prudence.' if m['ready'] else 'Laisser les collectes se poursuivre ; ne pas conclure à une tendance.', 'ok' if m['ready'] else 'warn')
+    history=('Recul suffisant' if m['ready'] else 'Historique en construction',f"{m['good']} heures avec une collecte valide sur les 336 heures attendues en 14 jours, pour les sources actuellement configurées.", 'Comparer les tendances avec prudence.' if m['ready'] else 'Laisser les collectes se poursuivre ; ne pas conclure à une tendance.', 'ok' if m['ready'] else 'warn')
     if q['score'] is None: quality=('Non mesurable','Aucune CVE récente à évaluer.','Contrôler la collecte et la période.','warn')
     else: quality=('Informations complètes' if q['score']==100 else 'Informations à compléter',f"Sur {q['n']} CVE du bulletin, ce score mesure la présence des informations recherchées, pas leur exactitude.", 'Vérifier les versions touchées et les correctifs auprès des éditeurs avant toute intervention.','warn' if q['score']<100 else 'ok')
     if not s['rows']: trend=('Non mesurable','Aucune donnée disponible.','Vérifier la collecte.','warn')
-    elif not m['ready']: trend=('Tendance non déterminée','Les points mesurent l’activité des publications observées sur 7 jours. Le recul manque pour comparer.','Examiner les technologies les plus signalées, sans conclure à une hausse du risque.','warn')
+    elif not m['ready']: trend=('Tendance non déterminée','Pas encore assez de collectes comparables pour savoir si les publications augmentent ou diminuent. Le score technique reste accessible plus bas.','Examiner les technologies les plus signalées, sans conclure à une hausse du risque.','warn')
     else:
         delta=pressure[0]-pressure[1]; label='Activité en hausse' if delta>0 else 'Activité en baisse' if delta<0 else 'Activité stable'
         trend=(label,f"{pressure[0]} points cette semaine, contre {pressure[1]} la précédente. Ce n’est pas une probabilité d’attaque.",'Examiner les domaines en hausse et confirmer les alertes auprès des sources.','warn' if delta>0 else '')
-    cards=[('Fiabilité de la collecte',f'{c} %',f),('Couverture du plan public',f'{p["score"]} %',coverage),('Maturité historique',f'{m["good"]}/{HOURS} h',history),('Qualité documentaire',f'{q["score"]} %' if q['score'] is not None else 'N/D',quality),('Pression cyber',f'{pressure[0]} pts' if s['rows'] else 'N/D',trend)]
+    cards=[('Fiabilité de la collecte',f'{c} %',f),('Couverture du plan public',f'{p["score"]} %',coverage),('Maturité historique',f'{m["good"]}/{HOURS} h',history),('Qualité documentaire',f'{q["score"]} %' if q['score'] is not None else 'N/D',quality),('Activité cyber observée',('En hausse' if pressure[0]>pressure[1] else 'En baisse' if pressure[0]<pressure[1] else 'Stable') if m['ready'] else 'Non établie',trend)]
     return ''.join(f'<div class="kpi decision"><h3>{esc(label)}</h3><span class="num {status[3]}">{esc(value)}</span><p class="{status[3]}"><strong>{esc(status[0])}</strong></p><p>{esc(status[1])}</p>{advice(status[2])}</div>' for label,value,status in cards)
+
+
+def priority_reason(r):
+    if r['kev']: return 'La CISA référence cette CVE parmi les failles dont l’exploitation est connue. Vérifier en priorité les versions et l’exposition.'
+    if r['score'] is not None and r['score']>=9: return 'Le score CVSS NVD est critique (au moins 9/10). Cela ne prouve pas une exploitation active.'
+    if r['score'] is not None and r['score']>=7: return 'Le score CVSS NVD est élevé (au moins 7/10). Vérifier l’applicabilité et les correctifs.'
+    if r['score'] is None: return 'Aucun score CVSS NVD disponible : le niveau de gravité reste à qualifier, et ne doit pas être considéré comme faible.'
+    return 'Le score CVSS NVD est inférieur à 7/10. Le contexte d’exposition peut néanmoins justifier une priorité supérieure.'
+
+
+def synthesis(s,levels):
+    if not s['rows']:
+        return '<section class="panel"><h2>Synthèse décisionnelle · 24 h</h2><p>Aucune donnée disponible pour évaluer la situation.</p>'+advice('Contrôler la collecte avant toute conclusion.')+'</section>'
+    text=f"{levels[0]} CVE présentes dans le catalogue KEV et {levels[1]} autres CVE critiques sont signalées sur 24 h."
+    if levels[0]+levels[1]==0: text+=' Aucune priorité P1 détectée dans les données disponibles ; cela ne prouve pas l’absence de menace.'
+    if s['good']<s['total']: text+=f" Attention : {s['total']-s['good']} source(s) ne passent pas les contrôles de collecte."
+    action=('Examiner d’abord les CVE du catalogue KEV, puis les autres CVE critiques.' if levels[0] else 'Examiner les CVE critiques en premier.' if levels[1] else 'Examiner les vulnérabilités élevées et celles dont la gravité reste inconnue.')
+    action+=' Confirmer les produits, versions et correctifs auprès des éditeurs ; aucun inventaire privé n’est utilisé.'
+    items=[(levels[0],'Exploitation connue (KEV)','bad'),(levels[1],'Autres CVE critiques','warn'),(len(s['recent']),'CVE signalées',''),(f"{s['good']}/{s['total']}",'Sources contrôlées OK','ok' if s['good']==s['total'] else 'warn'),(len(s['events']) if s['comparable'] else 'N/D','Aggravations observées','warn')]
+    return '<section class="panel"><h2>Synthèse décisionnelle · 24 h</h2><div class="grid">'+''.join(f'<div class="kpi"><span class="num {c}">{n}</span><small>{label}</small></div>' for n,label,c in items)+'</div><p>'+esc(text)+'</p>'+advice(action)+'</section>'
 
 
 def render(s):
     recent=s['recent']; health=s['health']; radar=s['radar']; eps=s['epss']; confidence=s['confidence']; levels=[sum(r['priority']==i for r in recent) for i in range(4)]
-    out=['<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b1220"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"><title>VIGIROK · Anticipation</title><style>'+CSS+'</style></head><body><main><header><a class="back" href="./index.html">← Veille classique</a><p class="eyebrow">VIGIROK / V4.2</p><h1>Anticipation cyber</h1><p class="muted">Veille publique autonome · génération '+esc(local(s['now']))+' (Paris) · collecte '+esc(local(s['last_run']))+'</p></header>']
+    out=['<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b1220"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"><title>VIGIROK · Anticipation</title><style>'+CSS+'</style></head><body><main><header><a class="back" href="./index.html">← Veille classique</a><p class="eyebrow">VIGIROK / V4.3</p><h1>Anticipation cyber</h1><p class="muted">Veille publique autonome · génération '+esc(local(s['now']))+' (Paris) · collecte '+esc(local(s['last_run']))+'</p></header>']
     out.append('<nav class="nav">'+''.join(f'<a href="#{a}">{b}</a>' for a,b in [('bulletin','Bulletin 24 h'),('coverage','Angles morts'),('radar','Radar'),('signals','Signaux'),('changes','Évolutions'),('contradictions','Divergences')])+'</nav>')
     if s['good']<s['total'] or not eps.get('ok') or not s['comparable']:
         out.append('<p class="notice">'+('Collecte à vérifier : au moins une source présente une anomalie. ' if s['good']<s['total'] else '')+('EPSS indisponible : aucune estimation récente utilisée. ' if not eps.get('ok') else '')+('Pas assez de recul pour mesurer les aggravations de façon fiable. ' if not s['comparable'] else '')+'Ces résultats ne prouvent pas l’absence de menace.</p>')
     maturity=s['maturity']; plan=s['coverage_plan']; quality=s['quality']; pressure=s['pressure']
+    out.append(synthesis(s,levels))
+    if s['perimeter_changed']: out.append('<p class="notice">Le périmètre des sources a changé : la comparaison des tendances repart sur le nouveau périmètre. Les anciennes publications et aggravations conservées en cache ne sont pas effacées.</p>')
     out.append('<section class="panel"><h2>Comprendre la situation en un coup d’œil</h2><p>Chaque indicateur explique le résultat et l’action à envisager. Aucun de ces chiffres ne mesure la sécurité réelle de votre système.</p><div class="grid decision-grid">'+decision_cards(s)+'</div>')
-    out.append(expert('<p>EPSS (enrichissement distinct) : '+('disponible, daté du '+esc(eps.get('date')) if eps.get('ok') else 'indisponible ou périmé')+' · '+str(s['epss_covered'])+'/'+str(s['cves'])+' CVE avec une estimation valide. Autotests : '+('OK' if s['tests_ok'] else 'échec')+'.</p>'))
-    out.append(expert('<p><strong>Repères :</strong> CVE = identifiant unique d’une vulnérabilité ; CVSS = note de gravité technique sur 10 ; KEV = catalogue de failles dont l’exploitation est connue de la CISA ; EPSS = estimation de la probabilité d’exploitation dans les 30 jours à l’échelle de la population, pas de votre système.</p>'))
-    out.append('</section><div class="grid">')
-    for n,label,cls in [(len(recent),'CVE signalées sur 24 h',''),(levels[0],'CVE signalées, présentes dans KEV','bad'),(levels[1],'Autres CVE critiques','bad'),(len(s['events']) if s['comparable'] else 'N/D','Aggravations observées','warn')]:
-        out.append(f'<div class="kpi"><span class="num {cls}">{n}</span><small>{label}</small></div>')
-    out.append('</div><section class="panel" id="bulletin"><h2>Bulletin décisionnel · 24 heures glissantes</h2><p>Les vulnérabilités signalées ou mises à jour dans les dernières 24 heures sont regroupées par identifiant CVE, sans compter deux fois la même faille. Les priorités sont générales : elles ne prouvent pas que vos équipements sont concernés.</p><p class="advice"><strong>Action recommandée :</strong> examiner les P1 en premier, puis les P2 ; vérifier les produits et versions auprès des éditeurs.</p>'+expert('<p>CVE dédupliquées, avis CERT-FR comptés séparément. NVD peut republier une ancienne CVE ; KEV indique un ajout au catalogue, pas la date initiale d’exploitation ; les dates sans heure sont traitées à minuit UTC, donc les fenêtres horaires sont approximatives pour ces données. Priorités externes, sans inventaire du SI.</p>')+'')
+    out.append(expert('<p>EPSS (enrichissement distinct) : '+('disponible, daté du '+esc(eps.get('date')) if eps.get('ok') else 'indisponible ou périmé')+' · '+str(s['epss_covered'])+'/'+str(s['cves'])+' CVE avec une estimation valide. Autotests : '+('OK' if s['tests_ok'] else 'échec')+'.</p>','EPSS et contrôles automatiques'))
+    out.append(expert('<p><strong>Repères :</strong> CVE = identifiant unique d’une vulnérabilité ; CVSS = note de gravité technique sur 10 ; KEV = catalogue de failles dont l’exploitation est connue de la CISA ; EPSS = estimation de la probabilité d’exploitation dans les 30 jours à l’échelle de la population, pas de votre système.</p>','Comprendre les sigles CVE, CVSS, KEV et EPSS'))
+    out.append('</section><section class="panel" id="bulletin"><h2>Bulletin décisionnel · 24 heures glissantes</h2><p>Les vulnérabilités signalées ou mises à jour dans les dernières 24 heures sont regroupées par identifiant CVE, sans compter deux fois la même faille. Les priorités sont générales : elles ne prouvent pas que vos équipements sont concernés.</p><p class="advice"><strong>Action recommandée :</strong> examiner les P1 en premier, puis les P2 ; vérifier les produits et versions auprès des éditeurs.</p>'+expert('<p>CVE dédupliquées, avis CERT-FR comptés séparément. NVD peut republier une ancienne CVE ; KEV indique un ajout au catalogue, pas la date initiale d’exploitation ; les dates sans heure sont traitées à minuit UTC, donc les fenêtres horaires sont approximatives pour ces données. Priorités externes, sans inventaire du SI.</p>')+'')
     if recent:
         out.append(f'<p><strong>À retenir :</strong> {levels[0]+levels[1]} vulnérabilité(s) à examiner en premier (P1), {levels[2]} à traiter rapidement (P2), {levels[3]} à qualifier ou surveiller (P3). Ces nombres concernent les publications observées, pas des failles constatées sur vos équipements.</p>')
     if not recent: out.append('<p>Aucune CVE récente trouvée dans les données disponibles ; ce résultat dépend de la couverture ci-dessous.</p>')
@@ -318,6 +344,7 @@ def render(s):
         for r in subset:
             out.append('<article class="item"><h3>'+esc(r['cve'])+' · '+esc(r['title'])+'</h3><span class="tag">'+esc(r['kind'])+'</span><span class="tag">CVSS NVD '+score(r['score'])+'</span><span class="tag">EPSS '+pct(r['epss'])+'</span><p class="muted">'+esc(local(r['date']))+' · '+esc(', '.join(r['tech']) or 'Technologie à qualifier')+'</p>')
             if not r['fr']: out.append('<small>Texte source non encore traduit.</small>')
+            out.append('<p><strong>Pourquoi cette priorité ?</strong> '+esc(priority_reason(r))+'</p>')
             if r['description']: out.append('<p>'+esc(r['description'][:800])+'</p>')
             if r['action']: out.append('<p><strong>Action publiée :</strong> '+esc(r['action'][:700])+'</p>')
             else: out.append('<p><strong>Action proposée :</strong> vérifier l’applicabilité, les versions et le correctif dans le bulletin éditeur.</p>')
@@ -328,6 +355,9 @@ def render(s):
         out.append('</details>')
     out.append('<details><summary>Alertes et avis CERT-FR datés des dernières 24 h — '+str(len(s['bulletins']))+'</summary>')
     for r in s['bulletins']: out.append('<article class="item">'+link(r.get('url'),r.get('title'))+'<br><small>'+esc(r.get('kind'))+' · '+esc(local(r.get('date')))+'</small></article>')
+    out.append('</details><details><summary>Bulletins directs des nouveaux éditeurs et distributions — '+str(len(s['editor_recent']))+'</summary><p>Publications datées des dernières 24 heures, y compris sans CVE extraite. Elles peuvent concerner les mêmes vulnérabilités que le bulletin ci-dessus.</p>')
+    for r in s['editor_recent']:
+        out.append('<article class="item">'+link(r.get('url'),r.get('title_fr') or r.get('title'))+'<br><small>'+esc(r['source'])+' · '+esc(local(r.get('date')))+'</small><p>'+esc(', '.join(r.get('cves',[])) or 'CVE non extraite : consulter le bulletin original.')+'</p></article>')
     out.append('</details></section><section class="panel" id="coverage"><h2>Angles morts & fiabilité de collecte</h2><p>Ce tableau montre quelles sources fonctionnent et lesquelles nécessitent une vérification. Une source est considérée comme opérationnelle si elle a fourni des données il y a moins de trois heures, sans anomalie signalée. Un volume inhabituel peut indiquer un problème de collecte ou une variation réelle des publications.</p>'+advice('Vérifier les lignes signalées en orange, puis consulter directement les sources concernées.' if s['good']<s['total'] else 'Aucune source à dépanner selon les contrôles actuels ; poursuivre la surveillance.')+expert('<p>Fiabilité : proportion des flux configurés déclarés frais (≤ 3 h), sans erreur ni avertissement, avec volume renseigné et non nul. Sans données, note nulle ; si les autotests échouent, plafonnée à 49 %. La disponibilité technique ne garantit ni l’exhaustivité ni la protection.</p><p>Disponibilité déclarée '+pct(s['availability'])+' · champs élémentaires présents '+pct(s['format_ratio'])+' · tests '+('OK' if s['tests_ok'] else 'échec')+'. Après cinq collectes valides, une variation de volume au-delà d’un facteur quatre par rapport à la médiane des 24 dernières est signalée (seuil expérimental).</p><p>Exemple : si une source fournit habituellement 100 publications, moins de 25 ou plus de 400 déclenchent un contrôle. Les seuils ne sont pas une preuve de panne.</p>')+'<div class="tablewrap"><table><thead><tr><th>Source</th><th>État</th><th>Date de collecte indiquée</th><th>Publications reçues</th></tr></thead><tbody>')
     for r in health: out.append(f'<tr><td>{esc(r["name"])}</td><td class="{"ok" if r["status"]=="Collecte déclarée OK" else "warn"}">{esc(r["status"])}<br><small>{esc(r["warning"])}</small></td><td>{esc(local(r["time"]))}</td><td>{r["count"] if isinstance(r["count"],int) else "N/D"}</td></tr>')
     tr=s['translation']; out.append('</tbody></table></div>')
@@ -342,7 +372,7 @@ def render(s):
     for label,count in quality['fields']:
         out.append(f'<tr><td>{esc(label)}</td><td>{count}/{quality["n"]} · {pct(count/quality["n"]) if quality["n"] else "N/D"}</td></tr>')
     out.append('</tbody></table></div></section>')
-    out.append('<section class="panel" id="radar"><h2>Radar de pression par technologie</h2><p>Le radar indique les familles de technologies pour lesquelles les publications de sécurité sont les plus nombreuses ou les plus prioritaires. Plus le score est élevé, plus l’activité publique observée mérite d’être examinée. Il ne mesure pas le nombre d’attaques.</p>'+advice('Examiner en premier les familles les plus signalées ; vérifier leur pertinence pour vos équipements.')+expert('<p>Points bruts sur les données disponibles des 7 derniers jours : 5 pour une CVE avec ajout KEV dans la fenêtre de 14 jours, 3 pour CVSS ≥ 9, 2 pour CVSS ≥ 7, 1 sinon. Une CVE par domaine ; une CVE peut relever de plusieurs domaines. Le total global déduplique ces domaines. La dernière activité connue peut déplacer une CVE entre périodes ; ce n’est ni une mesure d’incidents ni une probabilité d’attaque.</p>')+'')
+    out.append('<section class="panel" id="radar"><h2>Radar de pression par technologie</h2><p>Le radar indique les familles de technologies pour lesquelles les publications de sécurité sont les plus nombreuses ou les plus prioritaires. Plus le score est élevé, plus l’activité publique observée mérite d’être examinée. Il ne mesure pas le nombre d’attaques.</p>'+advice('Examiner en premier les familles les plus signalées ; vérifier leur pertinence pour vos équipements.')+expert('<p>Score brut actuel : '+str(pressure[0])+' points. </p><p>Points bruts sur les données disponibles des 7 derniers jours : 5 pour une CVE avec ajout KEV dans la fenêtre de 14 jours, 3 pour CVSS ≥ 9, 2 pour CVSS ≥ 7, 1 sinon. Une CVE par domaine ; une CVE peut relever de plusieurs domaines. Le total global déduplique ces domaines. La dernière activité connue peut déplacer une CVE entre périodes ; ce n’est ni une mesure d’incidents ni une probabilité d’attaque.</p>')+'')
     out.append(expert(f'<p>Historique observé depuis le {esc(local(dt.datetime.fromtimestamp(maturity["first"]*3600,UTC).isoformat()))} · {maturity["recent"]}/168 créneaux valides récents · {maturity["previous"]}/168 précédents · plus longue lacune : {maturity["gap"]} h.</p><p class="muted">Comparaison autorisée après 14 jours de suivi, au moins 90 % de créneaux valides dans chacune des deux semaines et aucune lacune de plus de 6 h. Seuils expérimentaux. La perte du cache fait perdre ces preuves historiques.</p>'))
     if not maturity['ready']:
         out.append('<p class="notice">Comparaison suspendue : nous n’avons pas encore assez de collectes fiables pour dire si l’activité augmente ou diminue. Les points affichés restent utiles pour repérer les sujets à examiner.</p>')
@@ -365,7 +395,7 @@ def render(s):
     out.append('</section><section class="panel" id="contradictions"><h2>Divergences & limites de preuve</h2><p>Lorsque des organismes attribuent des notes de gravité différentes à une même faille, VIGIROK les signale. Cela ne signifie pas automatiquement qu’une source a tort.</p>'+advice('Consulter les deux évaluations et leurs conditions avant de retenir une priorité.')+expert('<p>Le module compare les scores CVSS de même version provenant d’émetteurs distincts tels que référencés par NVD. Une différence peut refléter un contexte ou un vecteur différent, pas nécessairement une erreur. Les plages de versions et les affirmations d’exploitation par éditeur ne sont pas structurées : leur comparaison automatique reste à développer. CVE disposant de métriques détaillées : '+str(s['metrics_covered'])+'/'+str(s['cves'])+'. L’absence de signal ne signifie pas accord des sources.</p>'))
     for x in s['divergences']: out.append('<article class="item">'+link(x['url'],x['cve'])+'<p>'+esc(x['text'])+'</p></article>')
     if not s['divergences']: out.append('<p>Aucune différence de score détectée parmi les évaluations comparables disponibles. Cela ne garantit pas que toutes les sources sont d’accord.</p>')
-    out.append('</section><footer>VIGIROK V4.2 · Informations publiques uniquement. Traductions automatiques à vérifier auprès des sources. Ne pas utiliser pour conclure à l’exposition réelle d’un SI. Les décisions et corrections nécessitent une validation technique. Le présent rapport est régénéré lors des collectes ; vérifiez son horodatage.</footer></main></body></html>')
+    out.append('</section><footer>VIGIROK V4.3 · Informations publiques uniquement. Traductions automatiques à vérifier auprès des sources. Ne pas utiliser pour conclure à l’exposition réelle d’un SI. Les décisions et corrections nécessitent une validation technique. Le présent rapport est régénéré lors des collectes ; vérifiez son horodatage.</footer></main></body></html>')
     return ''.join(out)
 
 def selftest():
@@ -384,7 +414,7 @@ def selftest():
     # A perfect collection score must not imply perfect coverage or maturity.
     clean={'sources':src,'configured':list(CORE),'items':[row('NIST – NVD',published=t)],'last_run':t}
     for item_src in src.values(): item_src['ok']=True
-    a,st=build(clean,{},now,{'ok':False}); assert a['confidence']==100 and a['coverage_plan']['score']==33
+    a,st=build(clean,{},now,{'ok':False}); assert a['confidence']==100 and a['coverage_plan']['score']==31
     assert a['maturity']['good']==1 and not a['maturity']['ready'] and 'Comparaison suspendue' in render(a)
     assert a['quality']['score']==25 and a['quality']['fields'][2][1]==0
     assert a['pressure']==[3,0]
@@ -409,7 +439,13 @@ def selftest():
     a,_=build(clean,oldstate,now+dt.timedelta(minutes=1),{'ok':False}); assert not a['events']
     clean['items'][0]['cvss_metrics']=[{'source':'example.org','version':'3.1','score':8.0}]
     a,_=build(clean,oldstate,now+dt.timedelta(minutes=1),{'ok':False}); assert len(a['events'])==1
-    print('Autotests V4.2 : OK')
+    # Expanded perimeter requires a new comparison period, without losing event history.
+    expanded={**clean,'configured':list(CORE)+['Cisco PSIRT']}
+    a,newstate=build(expanded,oldstate,now,{'ok':False})
+    assert a['perimeter_changed'] and not a['maturity']['ready'] and newstate['pressure_perimeter']==sorted(expanded['configured'])
+    assert 'Synthèse décisionnelle' in render(a) and 'Pourquoi cette priorité ?' in render(a)
+    assert 'à qualifier' in priority_reason({'kev':False,'score':None})
+    print('Autotests V4.3 : OK')
 
 def main():
     selftest()
@@ -422,11 +458,11 @@ def main():
     # Inject a link only in the published copy. The original interface remains intact.
     index=SITE/'index.html'; text=index.read_text(encoding='utf-8'); marker='id="cw-anticipation"'
     if marker not in text:
-        nav='<div id="cw-anticipation" style="padding:12px;margin:12px auto;max-width:1100px"><a href="./anticipation.html" style="display:block;padding:14px;border:1px solid #5eead4;border-radius:12px;color:#5eead4;text-decoration:none;font-weight:bold">✦ VIGIROK V4.2 · Radar, bulletin et anticipation →</a></div>'
+        nav='<div id="cw-anticipation" style="padding:12px;margin:12px auto;max-width:1100px"><a href="./anticipation.html" style="display:block;padding:14px;border:1px solid #5eead4;border-radius:12px;color:#5eead4;text-decoration:none;font-weight:bold">✦ VIGIROK V4.3 · Radar, bulletin et anticipation →</a></div>'
         text,n=re.subn(r'(<main\b[^>]*>)',lambda m:m.group(0)+nav,text,count=1,flags=re.I)
         if not n: text,n=re.subn(r'(<body\b[^>]*>)',lambda m:m.group(0)+nav,text,count=1,flags=re.I)
         if not n: raise ValueError('Point insertion index non trouvé')
         index.write_text(text,encoding='utf-8')
     save(CACHE,state)
-    print(f'V4.2 : {len(stats["recent"])} CVE récentes, {len(stats["events"])} aggravations, {stats["good"]}/{stats["total"]} sources déclarées OK')
+    print(f'V4.3 : {len(stats["recent"])} CVE récentes, {len(stats["events"])} aggravations, {stats["good"]}/{stats["total"]} sources déclarées OK')
 if __name__=='__main__': main()

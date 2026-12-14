@@ -12,6 +12,10 @@ SOURCES = {
  'CISA – KEV': ('kev', 'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json'),
  'Microsoft – MSRC': ('rss', 'https://api.msrc.microsoft.com/update-guide/rss'),
  'NIST – NVD': ('nvd', 'https://services.nvd.nist.gov/rest/json/cves/2.0'),
+ 'Cisco PSIRT': ('rss', 'https://sec.cloudapps.cisco.com/security/center/psirtrss20/CiscoSecurityAdvisory.xml'),
+ 'Fortinet PSIRT': ('rss', 'https://fortiguard.fortinet.com/rss/ir.xml'),
+ 'Debian Security': ('rss', 'https://www.debian.org/security/dsa-long'),
+ 'Ubuntu Security': ('rss', 'https://ubuntu.com/security/notices/rss.xml'),
 }
 TECH = {
  'Microsoft / Windows': r'microsoft|windows|exchange|active directory|outlook|sharepoint|office 365|m365|\bentra\b|\b\.net\b|azure',
@@ -69,11 +73,11 @@ def rss(source,data):
   title=field(n,'title'); link=field(n,'link')
   if not link:
    link=next((x.get('href','') for x in n if tag(x)=='link' and x.get('rel','alternate')=='alternate'),'')
-  if not title or not link: continue
+  if not title or not safeurl(link): continue
   desc=field(n,'description','summary','encoded','content')
   kind='Alerte CERT-FR' if source=='CERT-FR' and '/alerte/' in link else ('Avis CERT-FR' if source=='CERT-FR' and '/avis/' in link else 'Publication')
   row=item(source,title,desc,link,field(n,'updated','pubDate','published','date'),kind); row['published']=date(field(n,'published','pubDate','date')); out.append(row)
- if not out and tag(root) not in ('rss','feed','RDF'): raise ValueError('Format RSS/Atom inattendu')
+ if tag(root) not in ('rss','feed','RDF'): raise ValueError('Format RSS/Atom inattendu')
  return out
 
 def kev(data):
@@ -99,7 +103,9 @@ def nvd(data):
 
 def collect(source,kind,url):
  warning=''
- if kind=='rss': rows=rss(source,fetch(url))
+ if kind=='rss':
+  rows=rss(source,fetch(url))
+  if rows and any(not r['date'] for r in rows): warning='Certaines publications ne comportent pas de date exploitable.'
  elif kind=='kev':
   try: raw=fetch(url)
   except Exception:

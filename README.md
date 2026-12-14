@@ -1,4 +1,4 @@
-# VIGIROK — V4.2 — Intelligence décisionnelle
+# VIGIROK — V4.3 — Intelligence décisionnelle
 
 Tableau de bord indépendant de veille cyber publique, installable sur Android depuis Chrome. Aucun serveur personnel ni Python à installer sur le téléphone. GitHub Actions collecte les données chaque heure (minute 17, UTC), GitHub Pages publie le tableau de bord. Aucun compte GitHub n'est requis pour consulter le site public une fois déployé.
 
@@ -19,13 +19,17 @@ Installez https://desktop.github.com/, clonez le dépôt vide initialisé sur vo
 
 Ouvrez l'adresse HTTPS du site publié dans Google Chrome. Menu ⋮ > Ajouter à l'écran d'accueil > Installer (ou Installer l'application, selon la version). Un bouton Installer peut également s'afficher dans VIGIROK. L'icône apparaîtra sur l'écran d'accueil. Si Chrome propose uniquement un raccourci, celui-ci reste utilisable. L'application n'est pas distribuée sous forme APK. Le téléphone doit être connecté à Internet pour les nouvelles alertes.
 
+## Nouveautés V4.3
+
+Quatre flux publics supplémentaires : Cisco PSIRT, Fortinet PSIRT, Debian Security, Ubuntu Security. Les sources sont configurées et leur disponibilité doit être contrôlée lors de chaque collecte. Le plan de référence compte désormais 16 sources, dont 9 configurées. Les comparaisons de tendance attendent un historique valide sur ce nouveau périmètre. Les anciens caches et l’historique des aggravations restent compatibles. Les scores CVSS du bulletin restent fondés sur NVD et ne sont pas déduits des titres des nouveaux flux.
+
 ## Fonctionnement
 
 - CERT-FR (RSS général), CERT-EU (avis RSS), Microsoft MSRC (RSS), CISA KEV (JSON, miroir officiel GitHub en secours), NIST NVD (API CVE, dernières modifications sur 3 jours avec pagination plafonnée à 6000 résultats par collecte).
 - Historique progressif de 30 jours pour les publications collectées ; catalogue KEV complet. Le cache GitHub conserve les données précédentes tant qu'il reste disponible. Sa perte peut réduire l'historique. Une première collecte ne reconstitue pas 30 jours d'avis.
 - Rapprochement par CVE, exploitation confirmée via KEV/NVD, score CVSS disponible via NVD, filtres, favoris locaux et export CSV. Les publications distinctes d'une même CVE restent visibles. Les dates NVD désignent la dernière modification, celles du KEV l'ajout au catalogue.
 - Le bouton Recharger les alertes télécharge la dernière publication GitHub ; il ne déclenche pas une collecte serveur. Le site ouvert vérifie toutes les 5 minutes. Les collectes peuvent échouer, être retardées ou manquer certaines publications. Les sources en échec et les données de plus de 3 heures sont signalées ; aucune fausse donnée n'est fournie avant la première collecte.
-- Interface en français et traduction automatique progressive avec Argos Translate ; conservation des textes originaux. Les correspondances de technologies reposent sur des mots-clés, pas sur un inventaire réel. Les scores inconnus ne sont pas inventés. Radar V4.2, bulletin glissant 24 h, EPSS FIRST, contrôle de couverture, divergences CVSS et historique observé. Les seuils restent expérimentaux. Pas de notifications push ni de gestion des correctifs dans cette version.
+- Interface en français et traduction automatique progressive avec Argos Translate ; conservation des textes originaux. Les correspondances de technologies reposent sur des mots-clés, pas sur un inventaire réel. Les scores inconnus ne sont pas inventés. Radar V4.3, bulletin glissant 24 h, EPSS FIRST, contrôle de couverture, divergences CVSS et historique observé. Les seuils restent expérimentaux. Pas de notifications push ni de gestion des correctifs dans cette version.
 
 ## Hébergement gratuit et limites
 
