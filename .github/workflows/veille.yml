@@ -1,10 +1,10 @@
-name: CyberWatch - Collecte et publication
+name: VIGIROK - Collecte et publication
 on:
   workflow_dispatch:
   schedule:
     - cron: '17 * * * *'
 concurrency:
-  group: cyberwatch-pages
+  group: vigirok-pages
   cancel-in-progress: false
 permissions:
   contents: read
@@ -17,8 +17,9 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: .cache
-          key: cyberwatch-v4-neutral-${{ github.run_id }}-${{ github.run_attempt }}
+          key: vigirok-v4-neutral-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
+            vigirok-v4-neutral-
             cyberwatch-v4-neutral-
       - name: Collecter les sources publiques
         run: python3 collect.py
@@ -28,14 +29,16 @@ jobs:
         run: |
           python3 -m pip install --disable-pip-version-check argostranslate==1.11.0
           python3 translate_fr.py
-      - name: Générer le radar et le bulletin V4
-        continue-on-error: true
+      - name: Générer le radar et le bulletin V4.2
         timeout-minutes: 4
-        run: python3 anticipation.py
+        run: |
+          python3 anticipation.py
+          test -s site/anticipation.html
+          grep -Fq "VIGIROK / V4.2" site/anticipation.html
       - uses: actions/cache/save@v4
         with:
           path: .cache
-          key: cyberwatch-v4-neutral-${{ github.run_id }}-${{ github.run_attempt }}
+          key: vigirok-v4-neutral-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
@@ -49,6 +52,6 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Publier CyberWatch
+      - name: Publier VIGIROK
         id: deployment
         uses: actions/deploy-pages@v4
