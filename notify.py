@@ -8,14 +8,15 @@ def run():
     if not topic or not token: print('Notifications désactivées (secrets absents).'); return
     if not re.fullmatch(r'[A-Za-z0-9_-]{20,128}',topic): raise ValueError('Topic invalide : utiliser un identifiant aléatoire long')
     d=load(ROOT/'.center-full.json',{}); s=load(CACHE,{}); now=dt.datetime.now(UTC); sent=s.get('notified',{}); seen={k:v for k,v in sent.items() if stamp(v) and now-stamp(v)<dt.timedelta(days=90)}
-    if not s.get('last_run') or d.get('audit',{}).get('good',0)==0: return
+    if not s.get('last_run') or not d.get('audit',{}).get('baseline') or d.get('audit',{}).get('good',0)==0: return
+    good=set(s.get('good',[]))
     alerts={}
     for c in d['cards']:
-        if c['recent'] and (c['kev'] or c['score'] is not None and c['score']>=9):
-            key=c['cve']+(':KEV' if c['kev'] else ':CRITIQUE')
-            if key not in seen: alerts[key]=c['cve']+' · '+('KEV' if c['kev'] else 'CVSS critique')
+        if c['recent'] and c.get('first_seen')==d.get('generated') and not c['kev'] and c['score'] is not None and c['score']>=9 and 'NIST – NVD' in good:
+            key=c['cve']+':CRITIQUE'
+            if key not in seen: alerts[key]=c['cve']+' · CVSS critique, première observation'
     for e in d['new_events']:
-        if e['priority'] in ('P1','P2'):
+        if e['priority'] in ('P1','P2') and e.get('changes'):
             import hashlib
             key=e['cve']+':'+hashlib.sha256('|'.join(e['changes']).encode()).hexdigest()[:16]
             if key not in seen: alerts[key]=e['cve']+' · changement observé'

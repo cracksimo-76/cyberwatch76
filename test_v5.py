@@ -62,6 +62,25 @@ class RC2Tests(unittest.TestCase):
       path=Path(d)/'state.json';anticipation.save(path,state);old=anticipation.load(path,{})
       _,_,ok=center.memory(rows,old,g,NOW+dt.timedelta(hours=1));self.assertTrue(ok)
 
+class RC3Tests(unittest.TestCase):
+ def test_legacy_history_quarantined(self):
+    rows,g=center.cards_from(fixture(),{},NOW)
+    old={'last_run':(NOW-dt.timedelta(hours=1)).isoformat(),'good':list(g),'records':{},'events':[{'cve':C,'time':NOW.isoformat(),'changes':['Nouvelle présence KEV observée','Hausse CVSS']}]}
+    state,events,ok=center.memory(rows,old,g,NOW)
+    self.assertFalse(ok);self.assertFalse(events);self.assertEqual(state['events'][0]['changes'],['Hausse CVSS'])
+ def test_old_kev_date_not_new(self):
+    f=fixture();f['items']=f['items'][:1];rows,g=center.cards_from(f,{},NOW);old,_,_=center.memory(rows,{},g,NOW)
+    f=fixture();f['items'][1]['date']='2024-01-01T00:00:00+00:00';rows,g=center.cards_from(f,{},NOW)
+    _,events,_=center.memory(rows,old,g,NOW+dt.timedelta(hours=1));self.assertFalse(events)
+    _,old_ant=anticipation.build({'items':f['items'][:1],'sources':f['sources'],'configured':f['configured']}, {},NOW,{'ok':False})
+    stats,_=anticipation.build(f,old_ant,NOW+dt.timedelta(hours=1),{'ok':False});self.assertFalse(stats['events'])
+ def test_kev_outage_and_recovery(self):
+    f=fixture();f['items']=f['items'][:1];f['sources']['CISA – KEV']['ok']=False;rows,g=center.cards_from(f,{},NOW);old,_,_=center.memory(rows,{},g,NOW)
+    rows,g=center.cards_from(fixture(),{},NOW);_,events,_=center.memory(rows,old,g,NOW+dt.timedelta(hours=1));self.assertFalse(events)
+ def test_new_cve_kev_with_catalog_evidence(self):
+    f=fixture();f['items']=[];rows,g=center.cards_from(f,{},NOW);old,_,_=center.memory(rows,{},g,NOW)
+    rows,g=center.cards_from(fixture(),{},NOW);_,events,_=center.memory(rows,old,g,NOW+dt.timedelta(hours=1));self.assertEqual(len(events),1);self.assertEqual(events[0]['cve'],C)
+
 def validate_site(site):
     index=json.loads((site/'center.json').read_text());expected={c['cve']:c['shard'] for c in index['cards']};actual={}
     assert len(expected)==len(index['cards']), 'duplicate index'

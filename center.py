@@ -3,6 +3,7 @@ import collections, datetime as dt, json, os, sys, hashlib, shutil
 from pathlib import Path
 from anticipation import stamp, number, health, save, load, CVE, UTC, eps_fresh
 from enrich import enrich
+from history_rules import SCHEMA, comparable as can_compare, kev_additions, retained_events
 ROOT=Path(__file__).resolve().parent; SITE=ROOT/'site'; CACHE=ROOT/'.cache'/'v5-memory.json'
 
 def cards_from(data,eps,now):
@@ -33,14 +34,16 @@ def cards_from(data,eps,now):
 
 def digest(x): return hashlib.sha256(json.dumps(x,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
 def memory(cards,old,good,now):
-    prior=old.get('records',{}); new={}; events=[]; comparable=bool(stamp(old.get('last_run')) and dt.timedelta(0)<now-stamp(old['last_run'])<=dt.timedelta(hours=6))
+    prior=old.get('records',{}); new={}; events=[]; comparable=can_compare(old,now)
+    catalog={c['cve']:c.get('kev_date') for c in cards if c['kev']}
+    additions=kev_additions(catalog,old,good,now)
     for c in cards:
         key=c['cve']; r=c.get('record') or {}; a=prior.get(key,{})
         metrics={str(m.get('version'))+'|'+str(m.get('source')):number(m.get('score')) for m in c['metrics'] if m.get('version') and m.get('source') and number(m.get('score')) is not None}
         x={'kev':c['kev'],'metrics':metrics,'epss':c['epss'],'epss_date':c['epss_date'],'record_hash':digest(r) if r else None,'affected_hash':digest(r['affected']) if r and 'affected' in r else None,'solution_hash':digest([r.get('solutions'),r.get('workarounds')]) if r else None,'has_solution':bool(r.get('solutions') or r.get('workarounds')),'last_seen':now.isoformat(),'first_seen':a.get('first_seen',now.isoformat())}
         c['first_seen']=x['first_seen']; changes=[]
+        if key in additions: changes.append('Nouvelle inscription au catalogue KEV observée (date CISA, précision au jour)')
         if comparable and a and a.get('last_seen')==old.get('last_run'):
-            if c['kev'] and not a.get('kev') and 'CISA – KEV' in good and 'CISA – KEV' in old.get('good',[]): changes.append('Nouvelle présence KEV observée')
             if 'NIST – NVD' in good and 'NIST – NVD' in old.get('good',[]):
                 for m,v in metrics.items():
                     if m in a.get('metrics',{}) and v>a['metrics'][m]: changes.append('Hausse CVSS, même version et émetteur : '+m+f' {a["metrics"][m]} → {v}')
@@ -54,12 +57,12 @@ def memory(cards,old,good,now):
     # Keep absent records without claiming their removal or non-exploitation.
     for k,v in prior.items():
         if k not in new and stamp(v.get('last_seen')) and now-stamp(v['last_seen'])<dt.timedelta(days=90): new[k]=v
-    history=[e for e in old.get('events',[]) if stamp(e.get('time')) and now-stamp(e['time'])<=dt.timedelta(days=90)]
+    history=[e for e in retained_events(old,'events') if stamp(e.get('time')) and now-stamp(e['time'])<=dt.timedelta(days=90)]
     history=(history+events)[-12000:]
     recent=[c for c in cards if c['recent']]; hour=now.replace(minute=0,second=0,microsecond=0).isoformat(); perimeter=sorted(good)
     snapshots=[s for s in old.get('snapshots',[]) if stamp(s.get('hour')) and now-stamp(s['hour'])<=dt.timedelta(days=90) and s['hour']!=hour]
     snapshots.append({'hour':hour,'recent':len(recent),'kev':sum(c['kev'] for c in recent),'critical':sum(c['score'] is not None and c['score']>=9 and not c['kev'] for c in recent),'healthy':len(good),'configured':len(old.get('configured',[])),'perimeter':perimeter})
-    return {'version':1,'last_run':now.isoformat(),'good':perimeter,'records':new,'events':history,'snapshots':snapshots,'notified':old.get('notified',{})},events,comparable
+    return {'version':1,'history_schema':SCHEMA,'kev_catalog':catalog if 'CISA – KEV' in good else None,'last_run':now.isoformat(),'good':perimeter,'records':new,'events':history,'snapshots':snapshots,'notified':old.get('notified',{})},events,comparable
 
 def write_site(payload):
     # Keep full payload out of Pages; reports and notifications consume it locally.
@@ -87,7 +90,7 @@ def run(offline=False):
     recent=[c for c in cards if c['recent']]; sources=health(data,now,{})
     # explicit coverage per field, never an invented completeness score
     audit={'sources':sources,'good':len(good),'total':len(sources),'translation':data.get('translation_fr',{}),'enrichment':info,'recent_records':sum(bool(c['record']) for c in recent),'recent_affected':sum(any(x.get('versions') for x in (c['record'] or {}).get('affected',[])) for c in recent),'recent_measures':sum(bool((c['record'] or {}).get('solutions') or (c['record'] or {}).get('workarounds') or c['action']) for c in recent),'baseline':comparable,'history_hours':len(state['snapshots']),'epss_fresh':eps_fresh(ant.get('epss',{}),now)}
-    payload={'version':'5.0','release':'RC2','generated':now.isoformat(),'collection':data.get('last_run'),'counts':{'recent':len(recent),'kev':sum(c['kev'] for c in recent),'critical':sum(c['score'] is not None and c['score']>=9 and not c['kev'] for c in recent),'p2':sum(c['priority']=='P2' for c in recent),'unknown':sum(c['priority']=='NQ' for c in recent)},'audit':audit,'events':state['events'],'new_events':events,'snapshots':state['snapshots'],'cards':cards,'technologies':data.get('technologies',[]),'campaigns':[{'title':r.get('title_fr') or r.get('title'),'url':r.get('url'),'source':r['source'],'date':r.get('date')} for r in data['items'] if r['source'] in ('CERT-FR','CERT-EU') and any(w in (r.get('title','')+' '+r.get('description','')).lower() for w in ('ransomware','rançongiciel','campagne','campaign'))][:60]}
+    payload={'version':'5.0','release':'RC3','generated':now.isoformat(),'collection':data.get('last_run'),'counts':{'recent':len(recent),'kev':sum(c['kev'] for c in recent),'critical':sum(c['score'] is not None and c['score']>=9 and not c['kev'] for c in recent),'p2':sum(c['priority']=='P2' for c in recent),'unknown':sum(c['priority']=='NQ' for c in recent)},'audit':audit,'events':state['events'],'new_events':events,'snapshots':state['snapshots'],'cards':cards,'technologies':data.get('technologies',[]),'campaigns':[{'title':r.get('title_fr') or r.get('title'),'url':r.get('url'),'source':r['source'],'date':r.get('date')} for r in data['items'] if r['source'] in ('CERT-FR','CERT-EU') and any(w in (r.get('title','')+' '+r.get('description','')).lower() for w in ('ransomware','rançongiciel','campagne','campaign'))][:60]}
     write_site(payload); save(CACHE,state)
     print(f'V5 : {len(cards)} CVE, {len(recent)} sur 24 h, {len(events)} changements, {len(good)} sources OK')
     return payload

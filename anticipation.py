@@ -142,6 +142,7 @@ def health(data,now,old):
     return out
 
 def build(data,old,now,epss,tests_ok=True):
+    from history_rules import SCHEMA, comparable as can_compare, kev_additions, retained_events
     rows=[r for r in data.get('items',[]) if isinstance(r,dict)]
     h=health(data,now,old); good={s['name'] for s in h if s['status']=='Collecte déclarée OK'}
     cutoff=now-dt.timedelta(days=1); week=now-dt.timedelta(days=7); before=now-dt.timedelta(days=14)
@@ -170,7 +171,9 @@ def build(data,old,now,epss,tests_ok=True):
             signals.append({'label':'Publication au vocabulaire urgent, sans CVE extraite','title':r.get('title_fr') or r.get('title'),'url':r.get('url'),'evidence':src})
     prev=old.get('cves',{}); baseline=bool(old.get('last_run'))
     prev_run=stamp(old.get('last_run'))
-    comparable=baseline and prev_run is not None and dt.timedelta(0)<=now-prev_run<=dt.timedelta(hours=6)
+    comparable=can_compare(old,now)
+    catalog={c:g['kev_date'].isoformat() if g['kev_date'] else None for c,g in groups.items() if g['kev']}
+    additions=kev_additions(catalog,old,good,now)
     prev_good=set(old.get('good',[]))
     epss={**epss,'ok':eps_fresh(epss,now)}
     eps_values=epss.get('values',{}) if epss.get('ok') else {}
@@ -189,8 +192,8 @@ def build(data,old,now,epss,tests_ok=True):
                 direct_metrics[key]=max(v,direct_metrics.get(key,0))
         state[c]={'score':s,'kev':k,'epss':e,'epss_date':epss.get('date') if e is not None else None,'last_seen':now.isoformat(),'direct_metrics':direct_metrics}
         changes=[]
+        if c in additions: changes.append('Nouvelle inscription au catalogue KEV observée (date CISA, précision au jour)')
         if comparable and o and stamp(o.get('last_seen')) and abs((prev_run-stamp(o['last_seen'])).total_seconds())<60:
-            if k and not o.get('kev') and 'CISA – KEV' in good and 'CISA – KEV' in prev_good: changes.append('Exploitation confirmée par ajout KEV observé')
             if 'NIST – NVD' in good and 'NIST – NVD' in prev_good:
                 for key,v in sorted(direct_metrics.items()):
                     oldscore=number(o.get('direct_metrics',{}).get(key))
@@ -231,7 +234,7 @@ def build(data,old,now,epss,tests_ok=True):
             recent.append({'cve':c,'title':translated,'title_original':representative.get('title'),'fr':bool(representative.get('title_fr')) or representative.get('source')=='CERT-FR','description':representative.get('description_fr') or representative.get('description') or '', 'action':action,'score':s,'kev':k,'epss':e,'kind':' · '.join(kinds),'priority':priority,'url':representative.get('url'),'kev_url':kr.get('url') if kr else None,'sources':sorted(g['sources']),'tech':sorted(g['tech']),'date':latest.isoformat() if latest else '', 'changes':changes})
     recent.sort(key=lambda r:r['date'],reverse=True); recent.sort(key=lambda r:r['priority'])
     # Retain history of observed changes, never fabricate previous snapshots.
-    history=[x for x in old.get('history',[]) if stamp(x.get('time')) and stamp(x['time'])>=now-dt.timedelta(days=30)]
+    history=[x for x in retained_events(old,'history') if stamp(x.get('time')) and stamp(x['time'])>=now-dt.timedelta(days=30)]
     history=(history+events)[-5000:]
     for c,v in prev.items():
         if c not in state and stamp(v.get('last_seen')) and stamp(v['last_seen'])>=now-dt.timedelta(days=35): state[c]=v
@@ -268,7 +271,7 @@ def build(data,old,now,epss,tests_ok=True):
     for r in h:
         if r['status']=='Collecte déclarée OK': volumes[r['name']]=(volumes.get(r['name'],[])+[r['count']])[-24:]
     stats={'editor_recent':editor_recent,'perimeter_changed':perimeter_changed,'metrics_covered':sum(bool(g['metrics']) for g in groups.values()),'translation':data.get('translation_fr',{}),'confidence':confidence,'availability':availability,'format_ratio':format_ratio,'good':len(good),'total':len(h),'tests_ok':tests_ok,'rows':len(rows),'cves':len(groups),'epss':epss,'epss_covered':sum(number(eps_values.get(c),1) is not None for c in groups),'coverage_plan':coverage,'maturity':maturity,'quality':quality,'pressure':pressure,'comparable':comparable,'baseline':baseline,'recent':recent,'bulletins':bulletins,'signals':signals,'divergences':divergences,'events':events,'history':history,'radar':dict(radar),'health':h,'now':now.isoformat(),'last_run':data.get('last_run')}
-    return stats,{'last_run':now.isoformat(),'good':sorted(good),'cves':state,'epss':epss,'history':history,'volumes':volumes,'observed_hours':observed_hours,'first_observed_hour':maturity['first'],'pressure_perimeter':perimeter}
+    return stats,{'history_schema':SCHEMA,'kev_catalog':catalog if 'CISA – KEV' in good else None,'last_run':now.isoformat(),'good':sorted(good),'cves':state,'epss':epss,'history':history,'volumes':volumes,'observed_hours':observed_hours,'first_observed_hour':maturity['first'],'pressure_perimeter':perimeter}
 
 CSS=''' .decision{display:flex;flex-direction:column}.decision h3{min-height:2.5em}.decision .advice{margin-top:auto}.advice{border-left:3px solid #61d7ce;padding:8px 10px;background:#101b2c;border-radius:4px}.expert{margin:12px 0;border:1px solid #35465e;border-radius:9px;padding:4px 12px;color:#a7b8cc}.expert>div{padding-bottom:10px}.decision-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))!important}@media(max-width:1050px){.decision-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}.decision-grid>.decision:last-child{grid-column:1/-1}}@media(max-width:500px){.decision-grid{grid-template-columns:1fr!important}} *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#0b1220;color:#e9f0fa;font:16px/1.5 system-ui,sans-serif}main{max-width:1180px;margin:auto;padding:20px}header{padding:18px 0 8px}h1{font-size:clamp(26px,5vw,43px);line-height:1.15;margin:8px 0}h2{font-size:22px;margin:0 0 12px}h3{font-size:17px;margin:0 0 7px}p{margin:8px 0}.eyebrow{font-size:12px;letter-spacing:2px;color:#67e8d5;font-weight:800}.muted,small{color:#a7b8cc}.nav{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}.nav a,.back{display:inline-block;padding:11px 14px;background:#1a293d;border:1px solid #35465e;border-radius:10px;text-decoration:none;color:#e9f0fa}a{color:#75e3dd;overflow-wrap:anywhere}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}.kpi,.panel,.item{background:#142135;border:1px solid #293b53;border-radius:15px;padding:15px;min-width:0}.panel{margin:16px 0;scroll-margin-top:12px}.num{font-size:32px;font-weight:800;display:block;line-height:1.2}.ok{color:#76e2c7}.warn{color:#ffcb82}.bad{color:#ff9292}.tag{display:inline-block;font-size:12px;padding:4px 8px;border:1px solid #42536a;border-radius:6px;margin:3px 4px 3px 0}.item{margin:8px 0;background:#101b2c;overflow-wrap:anywhere}summary{cursor:pointer;min-height:44px;padding:7px 0;font-weight:650}summary::marker{color:#75e3dd}.bar{height:9px;background:#293b53;border-radius:8px;overflow:hidden;margin:5px 0}.bar span{display:block;height:100%;background:#61d7ce}.old span{background:#899bb2}.row{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.notice{border-left:4px solid #ffcb82;padding:10px 12px;background:#302a23;border-radius:7px}.tablewrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:9px;border-bottom:1px solid #293b53;vertical-align:top}th{color:#a7b8cc}footer{margin:22px 0;color:#a7b8cc;font-size:13px}@media(max-width:500px){main{padding:12px}.panel{padding:12px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.num{font-size:26px}}@media print{body{background:white;color:black}main{max-width:none}.panel,.item,.kpi{background:white;border:1px solid #aaa;color:black;break-inside:avoid}.muted,small,a,.ok,.warn,.bad{color:#222}.nav,.back{display:none}}'''
 
@@ -324,7 +327,7 @@ def synthesis(s,levels):
 
 def render(s):
     recent=s['recent']; health=s['health']; radar=s['radar']; eps=s['epss']; confidence=s['confidence']; levels=[sum(r['priority']==i for r in recent) for i in range(4)]
-    out=['<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b1220"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"><title>VIGIROK · Anticipation</title><style>'+CSS+'</style></head><body><main><header><a class="back" href="./center.html">← Veille classique</a><p class="eyebrow">VIGIROK / V5.0 RC2</p><h1>Anticipation cyber</h1><p class="muted">Veille publique autonome · génération '+esc(local(s['now']))+' (Paris) · collecte '+esc(local(s['last_run']))+'</p></header>']
+    out=['<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b1220"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"><title>VIGIROK · Anticipation</title><style>'+CSS+'</style></head><body><main><header><a class="back" href="./center.html">← Veille classique</a><p class="eyebrow">VIGIROK / V5.0 RC3</p><h1>Anticipation cyber</h1><p class="muted">Veille publique autonome · génération '+esc(local(s['now']))+' (Paris) · collecte '+esc(local(s['last_run']))+'</p></header>']
     out.append('<nav class="nav">'+''.join(f'<a href="#{a}">{b}</a>' for a,b in [('bulletin','Bulletin 24 h'),('coverage','Angles morts'),('radar','Radar'),('signals','Signaux'),('changes','Évolutions'),('contradictions','Divergences')])+'</nav>')
     if s['good']<s['total'] or not eps.get('ok') or not s['comparable']:
         out.append('<p class="notice">'+('Collecte à vérifier : au moins une source présente une anomalie. ' if s['good']<s['total'] else '')+('EPSS indisponible : aucune estimation récente utilisée. ' if not eps.get('ok') else '')+('Pas assez de recul pour mesurer les aggravations de façon fiable. ' if not s['comparable'] else '')+'Ces résultats ne prouvent pas l’absence de menace.</p>')
