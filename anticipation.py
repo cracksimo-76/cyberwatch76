@@ -4,6 +4,7 @@ import collections, csv, datetime as dt, gzip, html, io, json, math, os, re, sta
 from pathlib import Path
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
+from priority_rules import ORDER, classify
 ROOT=Path(__file__).resolve().parent
 CACHE=ROOT/'.cache'/'anticipation-v1.json'
 SITE=ROOT/'site'
@@ -51,11 +52,17 @@ def quality_metrics(recent):
     def source_ok(r):
         try: return urlparse(str(r.get('url',''))).scheme=='https' and bool(urlparse(str(r.get('url',''))).hostname)
         except ValueError: return False
-    checks=[('Fiche source, date et description',sum(bool(r.get('title_original')) and bool(stamp(r.get('date'))) and bool(r.get('description')) and source_ok(r) for r in recent)),
-            ('Score CVSS NVD disponible',sum(number(r.get('score')) is not None for r in recent)),
-            ('Listes précises des versions touchées',0),
-            ('Action publiée renseignée',sum(bool(r.get('action')) for r in recent))]
-    return {'n':n,'fields':checks,'score':round(100*sum(v for _,v in checks)/(4*n)) if n else None}
+    flags=[]
+    for r in recent:
+        record=r.get('record') or {}
+        flags.append((bool(r.get('title_original')) and bool(stamp(r.get('date'))) and bool(r.get('description')) and source_ok(r),
+                      number(r.get('score')) is not None,
+                      any(x.get('versions') for x in record.get('affected',[])),
+                      bool(r.get('action') or record.get('solutions') or record.get('workarounds'))))
+    names=('Fiche source, date et description','Score CVSS NVD disponible','Versions structurées déclarées','Mesure publiée renseignée')
+    checks=[(name,sum(row[i] for row in flags)) for i,name in enumerate(names)]
+    complete=sum(all(row) for row in flags)
+    return {'n':n,'fields':checks,'complete':complete,'score':round(100*complete/n) if n else None}
 
 
 def stamp(s):
@@ -221,16 +228,16 @@ def build(data,old,now,epss,tests_ok=True):
         # differ from last-modified. Use one latest observed event per CVE per run.
         activity=max((x for x in (pub,kd,latest) if x),default=None)
         if activity and before<=activity<=now:
-            points=5 if k and kd and kd>=before else 3 if s is not None and s>=9 else 2 if s is not None and s>=7 else 1
+            p,_=classify(k,s,e)
             for tech in g['tech'] or {'Non classée'}:
-                a=radar[tech]; idx=0 if activity>=week else 1; a[idx]+=points; a[2+idx]+=1
+                a=radar[tech]; idx=0 if activity>=week else 1; a[idx]+=1; a[2+idx]+=int(p in ('P1','P2'))
         kinds=[]
         if pub and cutoff<=pub<=now: kinds.append('Publication initiale NVD')
         if kd and cutoff<=kd<=now: kinds.append('Ajout KEV')
         if latest and cutoff<=latest<=now and not kinds: kinds.append('Mise à jour observée (NVD)' if pub and pub<cutoff and representative.get('source')=='NIST – NVD' else 'Publication / mise à jour observée')
         if changes: kinds.append('Aggravation observée')
-        if kinds:
-            priority=0 if k else 1 if s is not None and s>=9 else 2 if s is not None and s>=7 else 3
+        if latest and cutoff<=latest<=now:
+            priority=ORDER.index(classify(k,s,e)[0])
             recent.append({'cve':c,'title':translated,'title_original':representative.get('title'),'fr':bool(representative.get('title_fr')) or representative.get('source')=='CERT-FR','description':representative.get('description_fr') or representative.get('description') or '', 'action':action,'score':s,'kev':k,'epss':e,'kind':' · '.join(kinds),'priority':priority,'url':representative.get('url'),'kev_url':kr.get('url') if kr else None,'sources':sorted(g['sources']),'tech':sorted(g['tech']),'date':latest.isoformat() if latest else '', 'changes':changes})
     recent.sort(key=lambda r:r['date'],reverse=True); recent.sort(key=lambda r:r['priority'])
     # Retain history of observed changes, never fabricate previous snapshots.
@@ -243,7 +250,7 @@ def build(data,old,now,epss,tests_ok=True):
     # Health is about the active collector only; EPSS is a distinct enrichment channel.
     collection_health=round(100*availability)
     if not rows: collection_health=0
-    if not tests_ok: collection_health=min(collection_health,49)
+    # Tests are displayed separately; never change a measured percentage by an arbitrary cap.
     configured=set(data.get('configured',[]))
     connected=[x for x in PLAN if x in configured]
     coverage={'connected':connected,'missing':[x for x in PLAN if x not in configured],'total':len(PLAN),
@@ -257,15 +264,13 @@ def build(data,old,now,epss,tests_ok=True):
     editor_names={'Cisco PSIRT','Fortinet PSIRT','Debian Security','Ubuntu Security','Red Hat Security','Gentoo Security'}
     editor_recent=sorted([r for r in rows if r.get('source') in editor_names and stamp(r.get('date')) and cutoff<=stamp(r['date'])<=now],key=lambda r:r['date'],reverse=True)
     quality=quality_metrics(recent)
-    # A separate, non-normalized count of weighted CVEs, deduplicated across technologies.
+    # A direct count of distinct CVEs, deduplicated across technologies.
     # Per-domain radar can count a CVE in more than one technology; do not sum it globally.
     pressure=[0,0]
     for g in groups.values():
         activity=max((x for x in (g['published'],g['kev_date'],g['latest']) if x),default=None)
         if activity and before<=activity<=now:
-            v=max(g['scores'],default=None)
-            points=5 if g['kev'] and g['kev_date'] and g['kev_date']>=before else 3 if v is not None and v>=9 else 2 if v is not None and v>=7 else 1
-            pressure[0 if activity>=week else 1]+=points
+            pressure[0 if activity>=week else 1]+=1
     confidence=collection_health
     volumes={k:list(v)[-24:] for k,v in old.get('volumes',{}).items()}
     for r in h:
@@ -295,33 +300,30 @@ def decision_cards(s):
     coverage=('Couverture partielle' if p['missing'] else 'Plan raccordé',f"{len(p['connected'])} sources sur {p['total']} prévues sont raccordées directement. Cela ne mesure pas toutes les menaces mondiales.", 'Consulter directement les sources manquantes si nécessaire.' if p['missing'] else 'Réexaminer périodiquement le plan de veille.', 'warn' if p['missing'] else 'ok')
     history=('Recul suffisant' if m['ready'] else 'Historique en construction',f"{m['good']} heures avec une collecte valide sur les 336 heures attendues en 14 jours, pour les sources actuellement configurées.", 'Comparer les tendances avec prudence.' if m['ready'] else 'Laisser les collectes se poursuivre ; ne pas conclure à une tendance.', 'ok' if m['ready'] else 'warn')
     if q['score'] is None: quality=('Non mesurable','Aucune CVE récente à évaluer.','Contrôler la collecte et la période.','warn')
-    else: quality=('Informations complètes' if q['score']==100 else 'Informations à compléter',f"Sur {q['n']} CVE du bulletin, ce score mesure la présence des informations recherchées, pas leur exactitude.", 'Vérifier les versions touchées et les correctifs auprès des éditeurs avant toute intervention.','warn' if q['score']<100 else 'ok')
+    else: quality=('Informations complètes' if q['score']==100 else 'Informations à compléter',f"Sur {q['n']} CVE du bulletin, {q['complete']} réunissent les quatre champs documentaires mesurés. Leur présence ne garantit pas leur exactitude.", 'Vérifier les versions touchées et les correctifs auprès des éditeurs avant toute intervention.','warn' if q['score']<100 else 'ok')
     if not s['rows']: trend=('Non mesurable','Aucune donnée disponible.','Vérifier la collecte.','warn')
-    elif not m['ready']: trend=('Tendance non déterminée','Pas encore assez de collectes comparables pour savoir si les publications augmentent ou diminuent. Le score technique reste accessible plus bas.','Examiner les technologies les plus signalées, sans conclure à une hausse du risque.','warn')
+    elif not m['ready']: trend=('Tendance non déterminée','Pas encore assez de collectes comparables pour savoir si les publications augmentent ou diminuent. Les volumes mesurés restent accessibles plus bas.','Examiner les technologies les plus signalées, sans conclure à une hausse du risque.','warn')
     else:
         delta=pressure[0]-pressure[1]; label='Activité en hausse' if delta>0 else 'Activité en baisse' if delta<0 else 'Activité stable'
-        trend=(label,f"{pressure[0]} points cette semaine, contre {pressure[1]} la précédente. Ce n’est pas une probabilité d’attaque.",'Examiner les domaines en hausse et confirmer les alertes auprès des sources.','warn' if delta>0 else '')
-    cards=[('Fiabilité de la collecte',f'{c} %',f),('Couverture du plan public',f'{p["score"]} %',coverage),('Maturité historique',f'{m["good"]}/{HOURS} h',history),('Qualité documentaire',f'{q["score"]} %' if q['score'] is not None else 'N/D',quality),('Activité cyber observée',('En hausse' if pressure[0]>pressure[1] else 'En baisse' if pressure[0]<pressure[1] else 'Stable') if m['ready'] else 'Non établie',trend)]
+        trend=(label,f"{pressure[0]} CVE distinctes cette semaine, contre {pressure[1]} la précédente. Ce n’est pas une probabilité d’attaque.",'Examiner les domaines en hausse et confirmer les alertes auprès des sources.','warn' if delta>0 else '')
+    cards=[('Sources opérationnelles',f'{s["good"]}/{s["total"]}',f),('Couverture du plan public',f'{p["score"]} %',coverage),('Maturité historique',f'{m["good"]}/{HOURS} h',history),('Complétude documentaire',f'{q["complete"]}/{q["n"]}' if q['n'] else 'N/D',quality),('Activité cyber observée',('En hausse' if pressure[0]>pressure[1] else 'En baisse' if pressure[0]<pressure[1] else 'Stable') if m['ready'] else 'Non établie',trend)]
     return ''.join(f'<div class="kpi decision"><h3>{esc(label)}</h3><span class="num {status[3]}">{esc(value)}</span><p class="{status[3]}"><strong>{esc(status[0])}</strong></p><p>{esc(status[1])}</p>{advice(status[2])}</div>' for label,value,status in cards)
 
 
 def priority_reason(r):
-    if r['kev']: return 'La CISA référence cette CVE parmi les failles dont l’exploitation est connue. Vérifier en priorité les versions et l’exposition.'
-    if r['score'] is not None and r['score']>=9: return 'Le score CVSS NVD est critique (au moins 9/10). Cela ne prouve pas une exploitation active.'
-    if r['score'] is not None and r['score']>=7: return 'Le score CVSS NVD est élevé (au moins 7/10). Vérifier l’applicabilité et les correctifs.'
-    if r['score'] is None: return 'Aucun score CVSS NVD disponible : le niveau de gravité reste à qualifier, et ne doit pas être considéré comme faible.'
-    return 'Le score CVSS NVD est inférieur à 7/10. Le contexte d’exposition peut néanmoins justifier une priorité supérieure.'
+    return classify(r['kev'],r['score'],r.get('epss'))[1]
 
 
 def synthesis(s,levels):
     if not s['rows']:
         return '<section class="panel"><h2>Synthèse décisionnelle · 24 h</h2><p>Aucune donnée disponible pour évaluer la situation.</p>'+advice('Contrôler la collecte avant toute conclusion.')+'</section>'
-    text=f"{levels[0]} CVE présentes dans le catalogue KEV et {levels[1]} autres CVE critiques sont signalées sur 24 h."
-    if levels[0]+levels[1]==0: text+=' Aucune priorité P1 détectée dans les données disponibles ; cela ne prouve pas l’absence de menace.'
+    critical=sum(not r['kev'] and r['score'] is not None and r['score']>=9 for r in s['recent'])
+    text=f"{levels[0]} CVE présentes dans le catalogue KEV et {critical} autres CVE critiques sont signalées sur 24 h."
+    if levels[0]==0: text+=' Aucune priorité P1 détectée dans les données disponibles ; cela ne prouve pas l’absence de menace.'
     if s['good']<s['total']: text+=f" Attention : {s['total']-s['good']} source(s) ne passent pas les contrôles de collecte."
     action=('Examiner d’abord les CVE du catalogue KEV, puis les autres CVE critiques.' if levels[0] else 'Examiner les CVE critiques en premier.' if levels[1] else 'Examiner les vulnérabilités élevées et celles dont la gravité reste inconnue.')
     action+=' Confirmer les produits, versions et correctifs auprès des éditeurs ; aucun inventaire privé n’est utilisé.'
-    items=[(levels[0],'Exploitation connue (KEV)','bad'),(levels[1],'Autres CVE critiques','warn'),(len(s['recent']),'CVE signalées',''),(f"{s['good']}/{s['total']}",'Sources contrôlées OK','ok' if s['good']==s['total'] else 'warn'),(len(s['events']) if s['comparable'] else 'N/D','Aggravations observées','warn')]
+    items=[(levels[0],'Exploitation connue (KEV)','bad'),(critical,'Autres CVE critiques','warn'),(len(s['recent']),'CVE signalées',''),(f"{s['good']}/{s['total']}",'Sources contrôlées OK','ok' if s['good']==s['total'] else 'warn'),(len(s['events']) if s['comparable'] else 'N/D','Aggravations observées','warn')]
     return '<section class="panel"><h2>Synthèse décisionnelle · 24 h</h2><div class="grid">'+''.join(f'<div class="kpi"><span class="num {c}">{n}</span><small>{label}</small></div>' for n,label,c in items)+'</div><p>'+esc(text)+'</p>'+advice(action)+'</section>'
 
 
@@ -339,9 +341,9 @@ def render(s):
     out.append(expert('<p><strong>Repères :</strong> CVE = identifiant unique d’une vulnérabilité ; CVSS = note de gravité technique sur 10 ; KEV = catalogue de failles dont l’exploitation est connue de la CISA ; EPSS = estimation de la probabilité d’exploitation dans les 30 jours à l’échelle de la population, pas de votre système.</p>','Comprendre les sigles CVE, CVSS, KEV et EPSS'))
     out.append('</section><section class="panel" id="bulletin"><h2>Bulletin décisionnel · 24 heures glissantes</h2><p>Les vulnérabilités signalées ou mises à jour dans les dernières 24 heures sont regroupées par identifiant CVE, sans compter deux fois la même faille. Les priorités sont générales : elles ne prouvent pas que vos équipements sont concernés.</p><p class="advice"><strong>Action recommandée :</strong> examiner les P1 en premier, puis les P2 ; vérifier les produits et versions auprès des éditeurs.</p>'+expert('<p>CVE dédupliquées, avis CERT-FR comptés séparément. NVD peut republier une ancienne CVE ; KEV indique un ajout au catalogue, pas la date initiale d’exploitation ; les dates sans heure sont traitées à minuit UTC, donc les fenêtres horaires sont approximatives pour ces données. Priorités externes, sans inventaire du SI.</p>')+'')
     if recent:
-        out.append(f'<p><strong>À retenir :</strong> {levels[0]+levels[1]} vulnérabilité(s) à examiner en premier (P1), {levels[2]} à traiter rapidement (P2), {levels[3]} à qualifier ou surveiller (P3). Ces nombres concernent les publications observées, pas des failles constatées sur vos équipements.</p>')
+        out.append(f'<p><strong>À retenir :</strong> {levels[0]} vulnérabilité(s) à examiner en premier (P1), {levels[1]} à examiner prioritairement (P2), {levels[2]} à qualifier (NQ), {levels[3]} à surveiller (P3). Ces nombres concernent les publications observées, pas des failles constatées sur vos équipements.</p>')
     if not recent: out.append('<p>Aucune CVE récente trouvée dans les données disponibles ; ce résultat dépend de la couverture ci-dessous.</p>')
-    for idx,label in enumerate(['P1 · Exploitation confirmée (catalogue KEV)','P1 · Criticité CVSS ≥ 9','P2 · Criticité CVSS 7 à 8,9','P3 · À qualifier / à surveiller']):
+    for idx,label in enumerate(['P1 · Exploitation connue (catalogue KEV)','P2 · Examen prioritaire (CVSS ≥ 7 ou EPSS ≥ 10 %)','NQ · Gravité à qualifier','P3 · Surveillance']):
         subset=[r for r in recent if r['priority']==idx]
         out.append(f'<details {"open" if idx==0 else ""}><summary>{label} — {len(subset)}</summary>')
         for r in subset:
@@ -361,41 +363,41 @@ def render(s):
     out.append('</details><details><summary>Bulletins directs des nouveaux éditeurs et distributions — '+str(len(s['editor_recent']))+'</summary><p>Publications datées des dernières 24 heures, y compris sans CVE extraite. Elles peuvent concerner les mêmes vulnérabilités que le bulletin ci-dessus.</p>')
     for r in s['editor_recent']:
         out.append('<article class="item">'+link(r.get('url'),r.get('title_fr') or r.get('title'))+'<br><small>'+esc(r['source'])+' · '+esc(local(r.get('date')))+'</small><p>'+esc(', '.join(r.get('cves',[])) or 'CVE non extraite : consulter le bulletin original.')+'</p></article>')
-    out.append('</details></section><section class="panel" id="coverage"><h2>Angles morts & fiabilité de collecte</h2><p>Ce tableau montre quelles sources fonctionnent et lesquelles nécessitent une vérification. Une source est considérée comme opérationnelle si elle a fourni des données il y a moins de trois heures, sans anomalie signalée. Un volume inhabituel peut indiquer un problème de collecte ou une variation réelle des publications.</p>'+advice('Vérifier les lignes signalées en orange, puis consulter directement les sources concernées.' if s['good']<s['total'] else 'Aucune source à dépanner selon les contrôles actuels ; poursuivre la surveillance.')+expert('<p>Fiabilité : proportion des flux configurés déclarés frais (≤ 3 h), sans erreur ni avertissement, avec volume renseigné et non nul. Sans données, note nulle ; si les autotests échouent, plafonnée à 49 %. La disponibilité technique ne garantit ni l’exhaustivité ni la protection.</p><p>Disponibilité déclarée '+pct(s['availability'])+' · champs élémentaires présents '+pct(s['format_ratio'])+' · tests '+('OK' if s['tests_ok'] else 'échec')+'. Après cinq collectes valides, une variation de volume au-delà d’un facteur quatre par rapport à la médiane des 24 dernières est signalée (seuil expérimental).</p><p>Exemple : si une source fournit habituellement 100 publications, moins de 25 ou plus de 400 déclenchent un contrôle. Les seuils ne sont pas une preuve de panne.</p>')+'<div class="tablewrap"><table><thead><tr><th>Source</th><th>État</th><th>Date de collecte indiquée</th><th>Publications reçues</th></tr></thead><tbody>')
+    out.append('</details></section><section class="panel" id="coverage"><h2>Angles morts & fiabilité de collecte</h2><p>Ce tableau montre quelles sources fonctionnent et lesquelles nécessitent une vérification. Une source est considérée comme opérationnelle si elle a fourni des données il y a moins de trois heures, sans anomalie signalée. Un volume inhabituel peut indiquer un problème de collecte ou une variation réelle des publications.</p>'+advice('Vérifier les lignes signalées en orange, puis consulter directement les sources concernées.' if s['good']<s['total'] else 'Aucune source à dépanner selon les contrôles actuels ; poursuivre la surveillance.')+expert('<p>Fiabilité : proportion des flux configurés déclarés frais (≤ 3 h), sans erreur ni avertissement, avec volume renseigné et non nul. Sans données, la collecte est signalée comme non fiable ; les autotests sont affichés séparément. La disponibilité technique ne garantit ni l’exhaustivité ni la protection.</p><p>Disponibilité déclarée '+pct(s['availability'])+' · champs élémentaires présents '+pct(s['format_ratio'])+' · tests '+('OK' if s['tests_ok'] else 'échec')+'. Après cinq collectes valides, une variation de volume au-delà d’un facteur quatre par rapport à la médiane des 24 dernières est signalée (seuil expérimental).</p><p>Exemple : si une source fournit habituellement 100 publications, moins de 25 ou plus de 400 déclenchent un contrôle. Les seuils ne sont pas une preuve de panne.</p>')+'<div class="tablewrap"><table><thead><tr><th>Source</th><th>État</th><th>Date de collecte indiquée</th><th>Publications reçues</th></tr></thead><tbody>')
     for r in health: out.append(f'<tr><td>{esc(r["name"])}</td><td class="{"ok" if r["status"]=="Collecte déclarée OK" else "warn"}">{esc(r["status"])}<br><small>{esc(r["warning"])}</small></td><td>{esc(local(r["time"]))}</td><td>{r["count"] if isinstance(r["count"],int) else "N/D"}</td></tr>')
     tr=s['translation']; out.append('</tbody></table></div>')
     if isinstance(tr,dict) and isinstance(tr.get('total'),int):
         out.append('<p>Traduction intégrale des publications hors CERT-FR : '+esc(tr.get('complete',0))+'/'+esc(tr['total'])+(' · incident de traduction signalé' if tr.get('error') else '')+'. Les textes originaux restent disponibles.</p>')
     else: out.append('<p>État du moteur de traduction non remonté par cette collecte.</p>')
     out.append('<p>EPSS : '+('disponible' if eps.get('ok') else 'indisponible')+' · date '+esc(eps.get('date') or 'N/D')+' · '+str(s['epss_covered'])+'/'+str(s['cves'])+' CVE avec score utilisable. '+link('https://www.first.org/epss/','Méthode FIRST')+'.</p><p>Sources éditeurs non raccordées directement : leur couverture dépend des agrégateurs. Aucun contrôle indépendant de l’exhaustivité des flux.</p></section>')
-    out.append('<section class="panel"><h2>Couverture et qualité des preuves</h2><p>Voici les sources directement surveillées et celles qui restent à ajouter. Une source non raccordée peut être partiellement couverte par un autre flux, mais ce n’est pas garanti.</p>'+advice('Ajouter en priorité les canaux qui comptent le plus pour votre veille.')+expert('<p>Plan public de référence : 15 canaux choisis pour ce prototype, sans lien avec un inventaire réel. Les canaux non raccordés peuvent être couverts indirectement par les agrégateurs ; leur exhaustivité n’est pas évaluée.</p>')+'<div class="tablewrap"><table><thead><tr><th>Canal de référence</th><th>Raccordement</th></tr></thead><tbody>')
+    out.append('<section class="panel"><h2>Couverture et qualité des preuves</h2><p>Voici les sources directement surveillées et celles qui restent à ajouter. Une source non raccordée peut être partiellement couverte par un autre flux, mais ce n’est pas garanti.</p>'+advice('Ajouter en priorité les canaux qui comptent le plus pour votre veille.')+expert('<p>Plan public de référence : '+str(plan['total'])+' canaux choisis pour ce prototype, sans lien avec un inventaire réel. Les canaux non raccordés peuvent être couverts indirectement par les agrégateurs ; leur exhaustivité n’est pas évaluée.</p>')+'<div class="tablewrap"><table><thead><tr><th>Canal de référence</th><th>Raccordement</th></tr></thead><tbody>')
     for name in PLAN:
         out.append(f'<tr><td>{esc(name)}</td><td>{"Raccordé" if name in plan["connected"] else "Non raccordé directement"}</td></tr>')
-    out.append('</tbody></table></div><h3>Qualité documentaire · CVE du bulletin 24 h</h3><p>Ce tableau indique les informations disponibles pour décider quoi faire. Les listes précises de versions affectées ne sont pas encore récupérées automatiquement : il faut les lire dans le bulletin officiel.</p>'+advice('Compléter les informations manquantes avant de planifier une correction.')+expert('<p>Moyenne des quatre taux de présence, pondération égale. Mesure de complétude, non de véracité. Les versions structurées ne sont pas collectées dans cette version : leur taux est nul par construction. Une action publiée ne prouve pas qu’un correctif existe ou a été appliqué.</p>')+'<div class="tablewrap"><table><thead><tr><th>Champ</th><th>Présence</th></tr></thead><tbody>')
+    out.append('</tbody></table></div><h3>Qualité documentaire · CVE du bulletin 24 h</h3><p>Ce tableau indique les informations disponibles pour décider quoi faire. Les versions structurées et mesures publiées sont recherchées progressivement auprès des sources officielles ; vérifier les détails dans le centre de décision.</p>'+advice('Compléter les informations manquantes avant de planifier une correction.')+expert('<p>Le premier indicateur compte les CVE réunissant les quatre champs ci-dessous ; chaque taux de présence reste affiché séparément. Aucune pondération ni note de risque calculée. Une action publiée ne prouve pas qu’un correctif existe ou a été appliqué.</p>')+'<div class="tablewrap"><table><thead><tr><th>Champ</th><th>Présence</th></tr></thead><tbody>')
     for label,count in quality['fields']:
         out.append(f'<tr><td>{esc(label)}</td><td>{count}/{quality["n"]} · {pct(count/quality["n"]) if quality["n"] else "N/D"}</td></tr>')
     out.append('</tbody></table></div></section>')
-    out.append('<section class="panel" id="radar"><h2>Radar de pression par technologie</h2><p>Le radar indique les familles de technologies pour lesquelles les publications de sécurité sont les plus nombreuses ou les plus prioritaires. Plus le score est élevé, plus l’activité publique observée mérite d’être examinée. Il ne mesure pas le nombre d’attaques.</p>'+advice('Examiner en premier les familles les plus signalées ; vérifier leur pertinence pour vos équipements.')+expert('<p>Score brut actuel : '+str(pressure[0])+' points. </p><p>Points bruts sur les données disponibles des 7 derniers jours : 5 pour une CVE avec ajout KEV dans la fenêtre de 14 jours, 3 pour CVSS ≥ 9, 2 pour CVSS ≥ 7, 1 sinon. Une CVE par domaine ; une CVE peut relever de plusieurs domaines. Le total global déduplique ces domaines. La dernière activité connue peut déplacer une CVE entre périodes ; ce n’est ni une mesure d’incidents ni une probabilité d’attaque.</p>')+'')
+    out.append('<section class="panel" id="radar"><h2>Radar d’activité par technologie</h2><p>Le radar compte les CVE distinctes par famille de technologies et indique combien sont P1 ou P2. Il ne mesure pas le nombre d’attaques.</p>'+advice('Examiner en premier les familles les plus signalées ; vérifier leur pertinence pour vos équipements.')+expert('<p>Total global : '+str(pressure[0])+' CVE distinctes sur les données disponibles des 7 derniers jours. </p><p>Aucun coefficient ni score composite. Une CVE par domaine ; une CVE peut relever de plusieurs domaines. Le total global déduplique ces domaines. La dernière activité connue peut déplacer une CVE entre périodes ; ce n’est ni une mesure d’incidents ni une probabilité d’attaque.</p>')+'')
     out.append(expert(f'<p>Historique observé depuis le {esc(local(dt.datetime.fromtimestamp(maturity["first"]*3600,UTC).isoformat()))} · {maturity["recent"]}/168 créneaux valides récents · {maturity["previous"]}/168 précédents · plus longue lacune : {maturity["gap"]} h.</p><p class="muted">Comparaison autorisée après 14 jours de suivi, au moins 90 % de créneaux valides dans chacune des deux semaines et aucune lacune de plus de 6 h. Seuils expérimentaux. La perte du cache fait perdre ces preuves historiques.</p>'))
     if not maturity['ready']:
-        out.append('<p class="notice">Comparaison suspendue : nous n’avons pas encore assez de collectes fiables pour dire si l’activité augmente ou diminue. Les points affichés restent utiles pour repérer les sujets à examiner.</p>')
+        out.append('<p class="notice">Comparaison suspendue : nous n’avons pas encore assez de collectes fiables pour dire si l’activité augmente ou diminue. Les volumes affichés restent utiles pour repérer les sujets à examiner.</p>')
     else:
-        out.append(f'<p>Pression globale : {pressure[0]} points sur 7 jours contre {pressure[1]} précédemment. Variation brute : {pressure[0]-pressure[1]:+d} points.</p>')
+        out.append(f'<p>Activité globale : {pressure[0]} CVE sur 7 jours contre {pressure[1]} précédemment. Variation brute : {pressure[0]-pressure[1]:+d} CVE.</p>')
     maxv=max((max(a[:2]) if maturity['ready'] else a[0] for a in radar.values()),default=1) or 1
     for tech,a in sorted(radar.items(),key=lambda x:-x[1][0]):
-        out.append(f'<div class="item"><div class="row"><strong>{esc(tech)}</strong><small>{a[2]} CVE observées</small></div><div class="row"><small>7 jours (données disponibles)</small><strong>{a[0]} pts</strong></div><div class="bar"><span style="width:{100*a[0]/maxv:.2f}%"></span></div>')
+        out.append(f'<div class="item"><div class="row"><strong>{esc(tech)}</strong><small>{a[2]} CVE P1/P2</small></div><div class="row"><small>7 jours (données disponibles)</small><strong>{a[0]} CVE</strong></div><div class="bar"><span style="width:{100*a[0]/maxv:.2f}%"></span></div>')
         if maturity['ready']:
-            out.append(f'<div class="row"><small>7 jours précédents · {a[3]} CVE</small><strong>{a[1]} pts</strong></div><div class="bar old"><span style="width:{100*a[1]/maxv:.2f}%"></span></div>')
+            out.append(f'<div class="row"><small>7 jours précédents · {a[3]} P1/P2</small><strong>{a[1]} CVE</strong></div><div class="bar old"><span style="width:{100*a[1]/maxv:.2f}%"></span></div>')
         else: out.append('<small>7 jours précédents : N/D</small>')
         out.append('</div>')
     if not radar: out.append('<p>Pas assez de données datées.</p>')
     out.append('</section><section class="panel" id="signals"><h2>Signaux à examiner</h2><p>Cette rubrique attire votre attention sur des publications inhabituelles ou des vulnérabilités dont l’exploitation est estimée plus probable. Ce sont des pistes à vérifier, pas des attaques annoncées.</p>'+advice('Lire les sources associées et rechercher une confirmation officielle.')+expert('<p>Heuristiques, pas des prédictions de zero-day. EPSS estime l’exploitation dans les 30 jours à l’échelle de la population, pas le risque propre à une organisation. Seuil de 10 % choisi pour ce prototype. Affichage limité à 100 signaux.</p>')+'')
     for x in s['signals'][:100]: out.append('<article class="item"><span class="tag warn">'+esc(x['label'])+'</span><p>'+link(x['url'],x['title'])+'</p><small>'+esc(x['evidence'])+'</small></article>')
     if not s['signals']: out.append('<p>Aucun signal particulier détecté par les contrôles actuels. Cela ne garantit pas l’absence de menace.</p>')
-    out.append(f'<p class="muted">{len(s["signals"])} signaux au total (plusieurs signaux peuvent concerner une CVE).</p></section><section class="panel" id="changes"><h2>Aggravations & historique observé</h2><p>Cette rubrique signale les failles connues devenues plus préoccupantes depuis une collecte précédente : exploitation confirmée, gravité revue à la hausse ou probabilité d’exploitation en augmentation.</p>'+advice('Réexaminer la priorité des alertes concernées et vérifier les mesures prévues.')+expert('<p>Comparaison entre collectes rapprochées : ajout KEV, augmentation CVSS à version et émetteur identiques, hausse EPSS ≥ 10 points. Aucune aggravation inférée lors d’une initialisation ou si une source requise est dégradée. Historique 30 jours, dépendant du cache GitHub.</p>')+'')
+    out.append(f'<p class="muted">{len(s["signals"])} signaux au total (plusieurs signaux peuvent concerner une CVE).</p></section><section class="panel" id="changes"><h2>Aggravations & historique observé</h2><p>Cette rubrique signale les failles connues devenues plus préoccupantes depuis une collecte précédente : exploitation confirmée, gravité revue à la hausse ou probabilité d’exploitation en augmentation.</p>'+advice('Réexaminer la priorité des alertes concernées et vérifier les mesures prévues.')+expert('<p>Comparaison entre collectes rapprochées : ajout KEV, augmentation CVSS à version et émetteur identiques, hausse EPSS ≥ 10 points. Aucune aggravation inférée lors d’une initialisation ou si une source requise est dégradée. Historique du radar sur 30 jours, conservé dans la mémoire publique en production et dépendant du cache en développement.</p>')+'')
     if not s['history']: out.append('<p>Pas encore d’aggravation historisée. Une absence de données antérieures n’équivaut pas à une absence de changement.</p>')
     for x in reversed(s['history'][-150:]): out.append('<article class="item">'+link(x['url'],x['cve']+' · '+x['title'])+'<p class="warn">'+esc(' ; '.join(x['changes']))+'</p><small>Observé le '+esc(local(x['time']))+'</small></article>')
-    out.append('</section><section class="panel" id="contradictions"><h2>Divergences & limites de preuve</h2><p>Lorsque des organismes attribuent des notes de gravité différentes à une même faille, VIGIROK les signale. Cela ne signifie pas automatiquement qu’une source a tort.</p>'+advice('Consulter les deux évaluations et leurs conditions avant de retenir une priorité.')+expert('<p>Le module compare les scores CVSS de même version provenant d’émetteurs distincts tels que référencés par NVD. Une différence peut refléter un contexte ou un vecteur différent, pas nécessairement une erreur. Les plages de versions et les affirmations d’exploitation par éditeur ne sont pas structurées : leur comparaison automatique reste à développer. CVE disposant de métriques détaillées : '+str(s['metrics_covered'])+'/'+str(s['cves'])+'. L’absence de signal ne signifie pas accord des sources.</p>'))
+    out.append('</section><section class="panel" id="contradictions"><h2>Divergences & limites de preuve</h2><p>Lorsque des organismes attribuent des notes de gravité différentes à une même faille, VIGIROK les signale. Cela ne signifie pas automatiquement qu’une source a tort.</p>'+advice('Consulter les deux évaluations et leurs conditions avant de retenir une priorité.')+expert('<p>Le module compare les scores CVSS de même version provenant d’émetteurs distincts tels que référencés par NVD. Une différence peut refléter un contexte ou un vecteur différent, pas nécessairement une erreur. Les plages de versions enrichies sont consultables dans le centre de décision ; leur comparaison entre éditeurs et les affirmations d’exploitation ne sont pas automatisées. CVE disposant de métriques détaillées : '+str(s['metrics_covered'])+'/'+str(s['cves'])+'. L’absence de signal ne signifie pas accord des sources.</p>'))
     for x in s['divergences']: out.append('<article class="item">'+link(x['url'],x['cve'])+'<p>'+esc(x['text'])+'</p></article>')
     if not s['divergences']: out.append('<p>Aucune différence de score détectée parmi les évaluations comparables disponibles. Cela ne garantit pas que toutes les sources sont d’accord.</p>')
     out.append('</section><footer>VIGIROK V5.0 · Informations publiques uniquement. Traductions automatiques à vérifier auprès des sources. Ne pas utiliser pour conclure à l’exposition réelle d’un SI. Les décisions et corrections nécessitent une validation technique. Le présent rapport est régénéré lors des collectes ; vérifiez son horodatage.</footer></main></body></html>')
@@ -419,8 +421,8 @@ def selftest():
     for item_src in src.values(): item_src['ok']=True
     a,st=build(clean,{},now,{'ok':False}); assert a['confidence']==100 and a['coverage_plan']['score']==round(100*len(CORE)/len(PLAN))
     assert a['maturity']['good']==1 and not a['maturity']['ready'] and 'Comparaison suspendue' in render(a)
-    assert a['quality']['score']==25 and a['quality']['fields'][2][1]==0
-    assert a['pressure']==[3,0]
+    assert a['quality']['score']==0 and a['quality']['fields'][2][1]==0
+    assert a['pressure']==[1,0]
     a,st2=build(clean,st,now+dt.timedelta(minutes=1),{'ok':True,'date':'2025-12-01','values':{c:.8}})
     assert a['maturity']['good']==1 and not a['epss']['ok'] and a['epss_covered']==0
     # 14 days of actual valid hours, a long hole, and two runs in the same hour.
@@ -434,7 +436,7 @@ def selftest():
     assert empty['quality']['score'] is None and empty['confidence']==0 and 'N/D' in render(empty)
     # A CVE with several technology tags counts once in global pressure.
     clean['items'][0]['tech']=['Réseau','Linux']; a,_=build(clean,{},now,{'ok':False})
-    assert a['pressure'][0]==3 and sum(x[0] for x in a['radar'].values())==6
+    assert a['pressure'][0]==1 and sum(x[0] for x in a['radar'].values())==2
     # Do not report CVSS increases across different versions/issuers.
     clean['items'][0]['cvss_metrics']=[{'source':'example.org','version':'3.1','score':7.0}]
     _,oldstate=build(clean,{},now,{'ok':False})
@@ -466,6 +468,7 @@ def main():
         if not n: text,n=re.subn(r'(<body\b[^>]*>)',lambda m:m.group(0)+nav,text,count=1,flags=re.I)
         if not n: raise ValueError('Point insertion index non trouvé')
         index.write_text(text,encoding='utf-8')
+    save(ROOT/'.anticipation-view.json',stats)
     save(CACHE,state)
     print(f'V5.0 : {len(stats["recent"])} CVE récentes, {len(stats["events"])} aggravations, {stats["good"]}/{stats["total"]} sources déclarées OK')
 if __name__=='__main__': main()

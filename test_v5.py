@@ -153,6 +153,26 @@ class NotificationQueueTests(unittest.TestCase):
     _,new=center.cert_observations(f,old,{'CERT-FR'},NOW,True)
     self.assertEqual(len(new),1)
 
+class UnifiedDecisionTests(unittest.TestCase):
+ def test_radar_and_center_match(self):
+    f=fixture();f['items'][0]['cves']=[C];f['items'][0]['score']=6.4
+    eps={'date':NOW.date().isoformat(),'ok':True,'values':{C2:.2}}
+    rows,_=center.cards_from(f,eps,NOW)
+    stats,_=anticipation.build(f,{},NOW,eps)
+    c=next(x for x in rows if x['cve']==C)
+    c['record']={'affected':[{'versions':[{'status':'affected','version':'1'}]}],'solutions':[{'value':'Fixture'}]}
+    result=center.finalize_radar(stats,rows)
+    self.assertEqual(len(result['recent']),2)
+    self.assertEqual(result['quality']['fields'][2][1],1)
+    self.assertEqual(next(x for x in rows if x['cve']==C2)['priority'],'P2')
+    self.assertEqual(result['pressure'][0],2)
+    self.assertIn('CVE P1/P2',anticipation.render(result))
+ def test_radar_mismatch_fails_closed(self):
+    rows,_=center.cards_from(fixture(),{},NOW)
+    stats,_=anticipation.build(fixture(),{},NOW,{'ok':False})
+    rows[0]['priority']='NQ'
+    with self.assertRaises(ValueError):center.finalize_radar(stats,rows)
+
 def validate_site(site):
     index=json.loads((site/'center.json').read_text());expected={c['cve']:c['shard'] for c in index['cards']};actual={}
     assert len(expected)==len(index['cards']), 'duplicate index'
