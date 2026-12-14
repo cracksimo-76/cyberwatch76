@@ -4,46 +4,128 @@ on:
   schedule:
     - cron: '17 * * * *'
 concurrency:
-  group: vigirok-pages
+  group: vigirok-${{ github.ref_name }}
   cancel-in-progress: false
 permissions:
   contents: read
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4
         with:
           path: .cache
-          key: vigirok-v4-neutral-${{ github.run_id }}-${{ github.run_attempt }}
+          key: vigirok-v5-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
+            vigirok-v5-
             vigirok-v4-neutral-
             cyberwatch-v4-neutral-
+      - name: Restaurer la mémoire publique persistante si elle existe
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .cache
+          if git ls-remote --exit-code origin refs/heads/vigirok-memory >/dev/null; then
+            git fetch --depth=1 origin vigirok-memory
+            for f in v5-memory.json anticipation-v1.json; do
+              git show "FETCH_HEAD:$f" > ".cache/$f.tmp"
+              python3 -m json.tool ".cache/$f.tmp" >/dev/null
+              mv ".cache/$f.tmp" ".cache/$f"
+            done
+          else
+            status=$?
+            if [ "$status" != 2 ]; then exit "$status"; fi
+            echo 'Première exécution : mémoire persistante absente.'
+          fi
+      - name: Autotests
+        run: python3 -m unittest -v test_v5 && python3 anticipation.py --self-test
       - name: Collecter les sources publiques
         run: python3 collect.py
-      - name: Traduire les alertes en français
+      - name: Traduire les publications en français
         continue-on-error: true
         timeout-minutes: 8
         run: |
           python3 -m pip install --disable-pip-version-check argostranslate==1.11.0
           python3 translate_fr.py
-      - name: Générer le radar et le bulletin V4.3
-        timeout-minutes: 4
+      - name: Construire VIGIROK V5
         run: |
           python3 anticipation.py
-          test -s site/anticipation.html
-          grep -Fq "VIGIROK / V4.3" site/anticipation.html
+          python3 center.py
+          python3 -m pip install --disable-pip-version-check reportlab==4.4.9
+          python3 reports.py
+          grep -Fq 'VIGIROK / V5.0' site/anticipation.html
+          python3 -m json.tool site/center.json >/dev/null
+          test -s site/rapport-7j.pdf
+      - name: Notifications publiques (production uniquement)
+        if: github.ref == 'refs/heads/main'
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+        run: python3 notify.py
       - uses: actions/cache/save@v4
         with:
           path: .cache
-          key: vigirok-v4-neutral-${{ github.run_id }}-${{ github.run_attempt }}
+          key: vigirok-v5-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Aperçu complet de la V5
+        uses: actions/upload-artifact@v4
+        with:
+          name: vigirok-preview
+          path: site
+          retention-days: 7
+      - name: Transmettre uniquement la mémoire publique
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-memory
+          path: |
+            .cache/v5-memory.json
+            .cache/anticipation-v1.json
+          include-hidden-files: true
+          retention-days: 2
       - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main'
         with:
           path: site
-  deploy:
+  persist:
+    if: github.ref == 'refs/heads/main'
     needs: collect
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: public-memory
+          path: ${{ runner.temp }}/vigirok-state
+      - name: Sauvegarder la mémoire sur une branche dédiée
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'vigirok-bot'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if git ls-remote --exit-code origin refs/heads/vigirok-memory >/dev/null; then
+            git fetch --depth=1 origin vigirok-memory
+            git switch -c vigirok-memory FETCH_HEAD
+          else
+            status=$?
+            if [ "$status" != 2 ]; then exit "$status"; fi
+            git switch --orphan vigirok-memory
+          fi
+          for f in v5-memory.json anticipation-v1.json; do
+            python3 -m json.tool "$RUNNER_TEMP/vigirok-state/$f" >/dev/null
+            cp "$RUNNER_TEMP/vigirok-state/$f" "$f"
+          done
+          git add -- v5-memory.json anticipation-v1.json
+          if ! git diff --cached --quiet; then
+            git commit -m 'Update public cyber observation history'
+            git push origin HEAD:refs/heads/vigirok-memory
+          fi
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: [collect, persist]
     runs-on: ubuntu-latest
     permissions:
       pages: write
