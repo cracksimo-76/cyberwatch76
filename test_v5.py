@@ -86,9 +86,9 @@ class QualityTests(unittest.TestCase):
     row={'source':'Red Hat Security','url':'https://access.redhat.com/errata/RHSA-2026:1234'}
     raw=json.dumps({'document':{'tracking':{'id':'RHSA-2026:1234'}},'vulnerabilities':[{'cve':C}]}).encode()
     with patch.object(collect,'fetch',return_value=raw) as fetch:
-      refs,url=collect.redhat_refs(row);self.assertEqual(refs,[C]);self.assertTrue(url.endswith('RHSA-2026:1234'));fetch.assert_called_once_with(url)
+      refs,url=collect.redhat_refs(row);self.assertEqual(refs,[C]);self.assertTrue(url.endswith('/2026/rhsa-2026_1234.json'));fetch.assert_called_once_with(url)
     with patch.object(collect,'fetch',side_effect=[OSError('unavailable'),raw]):
-      self.assertTrue(collect.redhat_refs(row)[1].endswith('.json'))
+      self.assertTrue(collect.redhat_refs(row)[1].endswith('RHSA-2026:1234.json'))
  def test_product_name_protected(self):
     import translate_fr as tr
     self.assertFalse(tr.translation_valid('Vite is affected','Les puces sont affectées'))
@@ -98,6 +98,22 @@ class QualityTests(unittest.TestCase):
  def test_cve_protected(self):
     import translate_fr as tr
     self.assertFalse(tr.translation_valid('Vite '+C,'Vite '+C2))
+
+class CatalogTests(unittest.TestCase):
+ def test_kev_source_identity(self):
+    raw={'count':1,'vulnerabilities':[{'cveID':C,'vendorProject':'Example','product':'Example','vulnerabilityName':'Fixture','shortDescription':'Other reference '+C2,'dateAdded':'2026-01-01'}]}
+    self.assertEqual(collect.kev(json.dumps(raw).encode())[0]['cves'],[C])
+    raw['count']=2
+    with self.assertRaises(ValueError):collect.kev(json.dumps(raw).encode())
+    raw['vulnerabilities']*=2
+    with self.assertRaises(ValueError):collect.kev(json.dumps(raw).encode())
+ def test_kev_complete_replacement(self):
+    old=[{'source':'CISA – KEV','id':str(i)} for i in range(10)]+[{'source':'CERT-FR','id':'bulletin'}]
+    new=[{'source':'CISA – KEV','id':str(i)} for i in range(1,10)]
+    rows=collect.merge_source(old,'CISA – KEV',new)
+    self.assertNotIn('0',[r['id'] for r in rows]);self.assertIn('bulletin',[r['id'] for r in rows])
+    with self.assertRaises(ValueError):collect.merge_source(old,'CISA – KEV',new[:2])
+    self.assertEqual(len(old),11)
 
 def validate_site(site):
     index=json.loads((site/'center.json').read_text());expected={c['cve']:c['shard'] for c in index['cards']};actual={}

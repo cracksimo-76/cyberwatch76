@@ -26,6 +26,7 @@ jobs:
             vigirok-v4-neutral-
             cyberwatch-v4-neutral-
       - name: Restaurer la mémoire publique persistante si elle existe
+        if: github.ref == 'refs/heads/main'
         shell: bash
         run: |
           set -euo pipefail
@@ -43,7 +44,10 @@ jobs:
             echo 'Première exécution : mémoire persistante absente.'
           fi
       - name: Autotests
-        run: python3 -m unittest -v test_v5 && python3 anticipation.py --self-test
+        run: |
+          python3 -m unittest -v test_v5
+          python3 anticipation.py --self-test
+          python3 persist_memory.py --self-test
       - name: Collecter les sources publiques
         run: python3 collect.py
       - name: Traduire les publications en français
@@ -61,9 +65,12 @@ jobs:
           grep -Fq 'VIGIROK / V5.0' site/anticipation.html
           python3 -m json.tool site/center.json >/dev/null
           python3 test_v5.py --validate-site
-          test -s site/rapport-7j.pdf
-      - name: Notifications publiques (production uniquement)
-        if: github.ref == 'refs/heads/main'
+          for f in site/rapport-{1,7,30}j.pdf; do test -s "$f"; done
+      - name: Tester le centre de décision dans Chrome
+        timeout-minutes: 3
+        run: python3 browser_smoke.py
+      - name: Notifications publiques (activation explicite uniquement)
+        if: github.ref == 'refs/heads/main' && vars.VIGIROK_NOTIFICATIONS_ENABLED == 'true'
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
@@ -105,28 +112,7 @@ jobs:
           name: public-memory
           path: ${{ runner.temp }}/vigirok-state
       - name: Sauvegarder la mémoire sur une branche dédiée
-        shell: bash
-        run: |
-          set -euo pipefail
-          git config user.name 'vigirok-bot'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          if git ls-remote --exit-code origin refs/heads/vigirok-memory >/dev/null; then
-            git fetch --depth=1 origin vigirok-memory
-            git switch -c vigirok-memory FETCH_HEAD
-          else
-            status=$?
-            if [ "$status" != 2 ]; then exit "$status"; fi
-            git switch --orphan vigirok-memory
-          fi
-          for f in v5-memory.json anticipation-v1.json; do
-            python3 -m json.tool "$RUNNER_TEMP/vigirok-state/$f" >/dev/null
-            cp "$RUNNER_TEMP/vigirok-state/$f" "$f"
-          done
-          git add -- v5-memory.json anticipation-v1.json
-          if ! git diff --cached --quiet; then
-            git commit -m 'Update public cyber observation history'
-            git push origin HEAD:refs/heads/vigirok-memory
-          fi
+        run: python3 persist_memory.py "$RUNNER_TEMP/vigirok-state"
   deploy:
     if: github.ref == 'refs/heads/main'
     needs: [collect, persist]

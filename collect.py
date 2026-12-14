@@ -84,9 +84,14 @@ def rss(source,data):
  return out
 
 def kev(data):
- rows=json.loads(data)['vulnerabilities']; out=[]
+ obj=json.loads(data); rows=obj['vulnerabilities']; out=[]; seen=set()
+ if not isinstance(rows,list) or not rows or obj.get('count')!=len(rows): raise ValueError('Catalogue KEV vide ou incomplet')
  for v in rows:
-  c=v['cveID']; out.append(item('CISA – KEV', v['vendorProject']+' '+v['product']+' — '+v['vulnerabilityName'],v['shortDescription'],'https://www.cisa.gov/known-exploited-vulnerabilities-catalog?search_api_fulltext='+urllib.parse.quote(c),v['dateAdded'],'Ajout au catalogue KEV',[c],exploited=True,action=v.get('requiredAction',''),ransomware=v.get('knownRansomwareCampaignUse',''),key=c))
+  c=v['cveID']
+  if not CVE.fullmatch(c) or c in seen or not date(v['dateAdded']): raise ValueError('Entrée KEV invalide ou dupliquée')
+  seen.add(c)
+  row=item('CISA – KEV', v['vendorProject']+' '+v['product']+' — '+v['vulnerabilityName'],v['shortDescription'],'https://www.cisa.gov/known-exploited-vulnerabilities-catalog?search_api_fulltext='+urllib.parse.quote(c),v['dateAdded'],'Ajout au catalogue KEV',[c],exploited=True,action=v.get('requiredAction',''),ransomware=v.get('knownRansomwareCampaignUse',''),key=c)
+  row['cves']=[c]; out.append(row)
  return out
 
 def nvd(data):
@@ -130,12 +135,12 @@ def editor_refs(row,raw):
  return sorted({c.upper() for x in root.findall('.//references/uri') for c in CVE.findall(' '.join([x.get('link',''),''.join(x.itertext())]))})
 
 def redhat_refs(row):
- # Red Hat documents the CSAF API endpoint without a file suffix.
- m=re.fullmatch(r'https://access\.redhat\.com/errata/(RHSA-\d{4}:\d+)',row['url'])
+ # Official published CSAF files; documented JSON API as fallback.
+ m=re.fullmatch(r'https://access\.redhat\.com/errata/(RHSA-(\d{4}):\d+)',row['url'])
  if not m: raise ValueError('URL RHSA inattendue')
- base='https://access.redhat.com/hydra/rest/securitydata/csaf/'+m[1]
- # Keep the older representation as a bounded fallback, validating the advisory ID.
- for url in (base,base+'.json'):
+ static='https://security.access.redhat.com/data/csaf/v2/advisories/'+m[2]+'/'+m[1].lower().replace(':','_')+'.json'
+ api='https://access.redhat.com/hydra/rest/securitydata/csaf/'+m[1]+'.json'
+ for url in (static,api):
   try: return editor_refs(row,fetch(url)),url
   except Exception as exc: last=exc
  raise last
@@ -209,6 +214,16 @@ def refresh():
   STATE['busy']=True
  threading.Thread(target=run_refresh,daemon=True).start(); return True
 
+def merge_source(items,name,rows):
+ # A successful complete KEV snapshot replaces the previous catalog, not its union.
+ # A sharp contraction is quarantined: do not infer safety from a truncated response.
+ if name=='CISA – KEV':
+  previous=sum(x['source']==name for x in items)
+  if not rows or (previous and len(rows)<.9*previous): raise ValueError('Contraction inhabituelle du catalogue KEV')
+  items=[x for x in items if x['source']!=name]
+ merged={x['id']:x for x in items}; merged.update({x['id']:x for x in rows})
+ return list(merged.values())
+
 def run_refresh():
  try:
   with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
@@ -218,8 +233,7 @@ def run_refresh():
     try:
      rows,warning=f.result()
      with LOCK:
-      merged={x['id']:x for x in STATE['items']}; merged.update({x['id']:x for x in rows})
-      STATE['items']=list(merged.values()); STATE['sources'][name]={'ok':True,'time':now().isoformat(),'count':len(rows),'warning':warning}
+      STATE['items']=merge_source(STATE['items'],name,rows); STATE['sources'][name]={'ok':True,'time':now().isoformat(),'count':len(rows),'warning':warning}
     except Exception as e:
      with LOCK:
       old=STATE['sources'].get(name,{}); STATE['sources'][name]={'ok':False,'time':old.get('time'),'error':str(e)[:250]}
