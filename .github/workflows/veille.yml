@@ -1,6 +1,9 @@
 name: VIGIROK - Collecte et publication
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - v5-development
   schedule:
     - cron: '17 * * * *'
 concurrency:
