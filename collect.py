@@ -16,6 +16,8 @@ SOURCES = {
  'Fortinet PSIRT': ('rss', 'https://fortiguard.fortinet.com/rss/ir.xml'),
  'Debian Security': ('rss', 'https://www.debian.org/security/dsa-long'),
  'Ubuntu Security': ('rss', 'https://ubuntu.com/security/notices/rss.xml'),
+ 'Red Hat Security': ('rss', 'https://security.access.redhat.com/data/meta/v1/rhsa.rss'),
+ 'Gentoo Security': ('rss', 'https://security.gentoo.org/glsa/feed.rss'),
 }
 TECH = {
  'Microsoft / Windows': r'microsoft|windows|exchange|active directory|outlook|sharepoint|office 365|m365|\bentra\b|\b\.net\b|azure',
@@ -98,6 +100,7 @@ def nvd(data):
   if v.get('vulnStatus')=='Rejected': continue
   row=item('NIST – NVD',c+' — '+(desc[:150]+'…' if len(desc)>150 else desc),desc,'https://nvd.nist.gov/vuln/detail/'+c,v.get('lastModified') or v['published'],'Fiche CVE (mise à jour NVD)',[c],score,bool(v.get('cisaExploitAdd')),v.get('cisaRequiredAction',''),key=c); row['published']=date(v['published'])
   row['cvss_metrics']=[{'version':str(m.get('cvssData',{}).get('version') or version),'source':str(m.get('source') or ''),'type':str(m.get('type') or ''),'score':m.get('cvssData',{}).get('baseScore'),'vector':m.get('cvssData',{}).get('vectorString','')} for version in ('cvssMetricV40','cvssMetricV31','cvssMetricV30','cvssMetricV2') for m in v.get('metrics',{}).get(version,[]) if m.get('cvssData',{}).get('baseScore') is not None]
+  row['nvd_configurations']=v.get('configurations',[])
   out.append(row)
  return out,obj.get('totalResults',len(out))
 
@@ -158,15 +161,15 @@ def run_refresh():
 def snapshot():
  with LOCK:
   items=[dict(x) for x in STATE['items']]; meta={k:v for k,v in STATE.items() if k!='items'}
- kev_cves={c for x in items if x['exploited'] for c in x['cves']}
+ kev_cves={c for x in items if x['source']=='CISA – KEV' for c in x['cves']}
  scores={}
  for x in items:
-  if x['score'] is not None:
+  if x['source']=='NIST – NVD' and x['score'] is not None and len(x['cves'])==1:
    for c in x['cves']: scores[c]=x['score']
  for x in items:
-  x['exploited']=x['exploited'] or bool(kev_cves.intersection(x['cves']))
+  x['exploited']=bool(len(x['cves'])==1 and x['cves'][0] in kev_cves)
   score=x['score']
-  if score is None: score=max((scores[c] for c in x['cves'] if c in scores),default=None)
+  if score is None and len(x['cves'])==1: score=scores.get(x['cves'][0])
   x['score']=score
   x['priority']='Exploitation avérée' if x['exploited'] else ('Alerte CERT-FR' if x['kind']=='Alerte CERT-FR' else ('Critique' if score is not None and score>=9 else ('Élevée' if score is not None and score>=7 else ('Modérée / faible' if score is not None else 'Non évaluée'))))
   x['tech']=[k for k,p in TECH.items() if re.search(p,x['title']+' '+x['description'],re.I)]

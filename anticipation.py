@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""VIGIROK V4.3 — mesures distinctes de fiabilité, couverture et pression publiques."""
+"""VIGIROK V5.0 — mesures distinctes de fiabilité, couverture et pression publiques."""
 import collections, csv, datetime as dt, gzip, html, io, json, math, os, re, statistics, sys, urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
@@ -15,7 +15,7 @@ CORE=('CERT-FR','CISA – KEV','NIST – NVD','Microsoft – MSRC','CERT-EU')
 # Public reference plan, not an inventory, not a census of worldwide sources.
 PLAN=CORE+('Apple Security','Android Security','Cisco PSIRT','Fortinet PSIRT',
            'Broadcom Security','Citrix Security','WordPress Security','Apache HTTP Server',
-           'Debian Security','Ubuntu Security','PHP Security')
+           'Debian Security','Ubuntu Security','PHP Security','Red Hat Security','Gentoo Security')
 HOURS=336
 MIN_WEEK=152 # ceil(90% of 168 hours)
 
@@ -251,7 +251,7 @@ def build(data,old,now,epss,tests_ok=True):
     perimeter_changed=previous_perimeter!=perimeter
     maturity_input=old if not perimeter_changed else {k:v for k,v in old.items() if k not in ('observed_hours','first_observed_hour')}
     maturity,observed_hours=history_maturity(maturity_input,now,bool(rows) and set(perimeter).issubset(good) and tests_ok)
-    editor_names={'Cisco PSIRT','Fortinet PSIRT','Debian Security','Ubuntu Security'}
+    editor_names={'Cisco PSIRT','Fortinet PSIRT','Debian Security','Ubuntu Security','Red Hat Security','Gentoo Security'}
     editor_recent=sorted([r for r in rows if r.get('source') in editor_names and stamp(r.get('date')) and cutoff<=stamp(r['date'])<=now],key=lambda r:r['date'],reverse=True)
     quality=quality_metrics(recent)
     # A separate, non-normalized count of weighted CVEs, deduplicated across technologies.
@@ -324,7 +324,7 @@ def synthesis(s,levels):
 
 def render(s):
     recent=s['recent']; health=s['health']; radar=s['radar']; eps=s['epss']; confidence=s['confidence']; levels=[sum(r['priority']==i for r in recent) for i in range(4)]
-    out=['<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b1220"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"><title>VIGIROK · Anticipation</title><style>'+CSS+'</style></head><body><main><header><a class="back" href="./index.html">← Veille classique</a><p class="eyebrow">VIGIROK / V4.3</p><h1>Anticipation cyber</h1><p class="muted">Veille publique autonome · génération '+esc(local(s['now']))+' (Paris) · collecte '+esc(local(s['last_run']))+'</p></header>']
+    out=['<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b1220"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'"><title>VIGIROK · Anticipation</title><style>'+CSS+'</style></head><body><main><header><a class="back" href="./center.html">← Veille classique</a><p class="eyebrow">VIGIROK / V5.0</p><h1>Anticipation cyber</h1><p class="muted">Veille publique autonome · génération '+esc(local(s['now']))+' (Paris) · collecte '+esc(local(s['last_run']))+'</p></header>']
     out.append('<nav class="nav">'+''.join(f'<a href="#{a}">{b}</a>' for a,b in [('bulletin','Bulletin 24 h'),('coverage','Angles morts'),('radar','Radar'),('signals','Signaux'),('changes','Évolutions'),('contradictions','Divergences')])+'</nav>')
     if s['good']<s['total'] or not eps.get('ok') or not s['comparable']:
         out.append('<p class="notice">'+('Collecte à vérifier : au moins une source présente une anomalie. ' if s['good']<s['total'] else '')+('EPSS indisponible : aucune estimation récente utilisée. ' if not eps.get('ok') else '')+('Pas assez de recul pour mesurer les aggravations de façon fiable. ' if not s['comparable'] else '')+'Ces résultats ne prouvent pas l’absence de menace.</p>')
@@ -395,7 +395,7 @@ def render(s):
     out.append('</section><section class="panel" id="contradictions"><h2>Divergences & limites de preuve</h2><p>Lorsque des organismes attribuent des notes de gravité différentes à une même faille, VIGIROK les signale. Cela ne signifie pas automatiquement qu’une source a tort.</p>'+advice('Consulter les deux évaluations et leurs conditions avant de retenir une priorité.')+expert('<p>Le module compare les scores CVSS de même version provenant d’émetteurs distincts tels que référencés par NVD. Une différence peut refléter un contexte ou un vecteur différent, pas nécessairement une erreur. Les plages de versions et les affirmations d’exploitation par éditeur ne sont pas structurées : leur comparaison automatique reste à développer. CVE disposant de métriques détaillées : '+str(s['metrics_covered'])+'/'+str(s['cves'])+'. L’absence de signal ne signifie pas accord des sources.</p>'))
     for x in s['divergences']: out.append('<article class="item">'+link(x['url'],x['cve'])+'<p>'+esc(x['text'])+'</p></article>')
     if not s['divergences']: out.append('<p>Aucune différence de score détectée parmi les évaluations comparables disponibles. Cela ne garantit pas que toutes les sources sont d’accord.</p>')
-    out.append('</section><footer>VIGIROK V4.3 · Informations publiques uniquement. Traductions automatiques à vérifier auprès des sources. Ne pas utiliser pour conclure à l’exposition réelle d’un SI. Les décisions et corrections nécessitent une validation technique. Le présent rapport est régénéré lors des collectes ; vérifiez son horodatage.</footer></main></body></html>')
+    out.append('</section><footer>VIGIROK V5.0 · Informations publiques uniquement. Traductions automatiques à vérifier auprès des sources. Ne pas utiliser pour conclure à l’exposition réelle d’un SI. Les décisions et corrections nécessitent une validation technique. Le présent rapport est régénéré lors des collectes ; vérifiez son horodatage.</footer></main></body></html>')
     return ''.join(out)
 
 def selftest():
@@ -414,7 +414,7 @@ def selftest():
     # A perfect collection score must not imply perfect coverage or maturity.
     clean={'sources':src,'configured':list(CORE),'items':[row('NIST – NVD',published=t)],'last_run':t}
     for item_src in src.values(): item_src['ok']=True
-    a,st=build(clean,{},now,{'ok':False}); assert a['confidence']==100 and a['coverage_plan']['score']==31
+    a,st=build(clean,{},now,{'ok':False}); assert a['confidence']==100 and a['coverage_plan']['score']==round(100*len(CORE)/len(PLAN))
     assert a['maturity']['good']==1 and not a['maturity']['ready'] and 'Comparaison suspendue' in render(a)
     assert a['quality']['score']==25 and a['quality']['fields'][2][1]==0
     assert a['pressure']==[3,0]
@@ -445,7 +445,7 @@ def selftest():
     assert a['perimeter_changed'] and not a['maturity']['ready'] and newstate['pressure_perimeter']==sorted(expanded['configured'])
     assert 'Synthèse décisionnelle' in render(a) and 'Pourquoi cette priorité ?' in render(a)
     assert 'à qualifier' in priority_reason({'kev':False,'score':None})
-    print('Autotests V4.3 : OK')
+    print('Autotests V5.0 : OK')
 
 def main():
     selftest()
@@ -458,11 +458,11 @@ def main():
     # Inject a link only in the published copy. The original interface remains intact.
     index=SITE/'index.html'; text=index.read_text(encoding='utf-8'); marker='id="cw-anticipation"'
     if marker not in text:
-        nav='<div id="cw-anticipation" style="padding:12px;margin:12px auto;max-width:1100px"><a href="./anticipation.html" style="display:block;padding:14px;border:1px solid #5eead4;border-radius:12px;color:#5eead4;text-decoration:none;font-weight:bold">✦ VIGIROK V4.3 · Radar, bulletin et anticipation →</a></div>'
+        nav='<div id="cw-anticipation" style="padding:12px;margin:12px auto;max-width:1100px"><a href="./anticipation.html" style="display:block;padding:14px;border:1px solid #5eead4;border-radius:12px;color:#5eead4;text-decoration:none;font-weight:bold">✦ VIGIROK V5.0 · Radar, bulletin et anticipation →</a></div>'
         text,n=re.subn(r'(<main\b[^>]*>)',lambda m:m.group(0)+nav,text,count=1,flags=re.I)
         if not n: text,n=re.subn(r'(<body\b[^>]*>)',lambda m:m.group(0)+nav,text,count=1,flags=re.I)
         if not n: raise ValueError('Point insertion index non trouvé')
         index.write_text(text,encoding='utf-8')
     save(CACHE,state)
-    print(f'V4.3 : {len(stats["recent"])} CVE récentes, {len(stats["events"])} aggravations, {stats["good"]}/{stats["total"]} sources déclarées OK')
+    print(f'V5.0 : {len(stats["recent"])} CVE récentes, {len(stats["events"])} aggravations, {stats["good"]}/{stats["total"]} sources déclarées OK')
 if __name__=='__main__': main()
