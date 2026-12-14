@@ -321,7 +321,7 @@ def synthesis(s,levels):
     text=f"{levels[0]} CVE présentes dans le catalogue KEV et {critical} autres CVE critiques sont signalées sur 24 h."
     if levels[0]==0: text+=' Aucune priorité P1 détectée dans les données disponibles ; cela ne prouve pas l’absence de menace.'
     if s['good']<s['total']: text+=f" Attention : {s['total']-s['good']} source(s) ne passent pas les contrôles de collecte."
-    action=('Examiner d’abord les CVE du catalogue KEV, puis les autres CVE critiques.' if levels[0] else 'Examiner les CVE critiques en premier.' if levels[1] else 'Examiner les vulnérabilités élevées et celles dont la gravité reste inconnue.')
+    action=('Examiner d’abord les CVE du catalogue KEV, puis les autres P2.' if levels[0] else 'Examiner les CVE critiques en premier, puis les autres P2.' if critical else 'Examiner les P2 et qualifier les CVE dont la gravité reste inconnue.')
     action+=' Confirmer les produits, versions et correctifs auprès des éditeurs ; aucun inventaire privé n’est utilisé.'
     items=[(levels[0],'Exploitation connue (KEV)','bad'),(critical,'Autres CVE critiques','warn'),(len(s['recent']),'CVE signalées',''),(f"{s['good']}/{s['total']}",'Sources contrôlées OK','ok' if s['good']==s['total'] else 'warn'),(len(s['events']) if s['comparable'] else 'N/D','Aggravations observées','warn')]
     return '<section class="panel"><h2>Synthèse décisionnelle · 24 h</h2><div class="grid">'+''.join(f'<div class="kpi"><span class="num {c}">{n}</span><small>{label}</small></div>' for n,label,c in items)+'</div><p>'+esc(text)+'</p>'+advice(action)+'</section>'
