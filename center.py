@@ -76,6 +76,11 @@ def write_site(payload):
         keys=('cve','title','score','epss','kev','priority','reason','date','recent','week','tech')
         row={k:c[k] for k in keys};row['shard']=shard
         row['products']=' '.join(str(x.get(k,'')) for x in (c.get('record') or {}).get('affected',[]) for k in ('vendor','product','packageName'))[:500]
+        record=c.get('record') or {}
+        row['evidence']={'official':bool(record),'record_error':bool(c.get('record_error')),
+                         'versions':bool(any(x.get('versions') for x in record.get('affected',[])) or has_cpe_version(c.get('nvd_config',[]))),
+                         'measures':bool(record.get('solutions') or record.get('workarounds') or c.get('action')),
+                         'patch':bool(patch_refs(c))}
         compact.append(row)
     for i in range(0,len(payload['cards']),40):
         save(directory/f'{i//40}.json',{'generated':payload['generated'],'cards':payload['cards'][i:i+40]})

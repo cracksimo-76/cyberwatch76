@@ -48,6 +48,8 @@ def run():
         call(path+'/url',{'url':base+'/center.html'})
         wait(lambda:js("return document.querySelectorAll('#kpis .kpi').length===4"))
         assert js("return document.querySelector('#status').textContent.includes('Collecte')")
+        js("document.querySelector('#quick-all').click()")
+        assert js("return !document.querySelector('#cves').hidden && document.querySelector('#situation').hidden")
         # Select a known CVE from the generated index and check its lazy-loaded detail.
         data=json.loads((SITE/'center.json').read_text())
         assert data['cards'],'empty CVE index'
@@ -55,10 +57,18 @@ def run():
         js("let p=document.querySelector('#period');p.value='all';p.dispatchEvent(new Event('change'));let q=document.querySelector('#q');q.value=arguments[0];q.dispatchEvent(new Event('input'))",c['cve'])
         wait(lambda:js("return document.querySelector('#cards article')?.textContent.includes(arguments[0])",c['cve']))
         js("document.querySelector('#cards article summary').click()")
-        wait(lambda:js("return document.querySelector('#cards article').textContent.includes('Fiche CVE officielle')"))
+        wait(lambda:js("return document.querySelector('#detail-pane').textContent.includes('Fiche CVE officielle')"))
         cdp('Emulation.setDeviceMetricsOverride',{'width':390,'height':844,'deviceScaleFactor':2,'mobile':True})
         wait(lambda:js("return innerWidth<=400"))
         assert js("return document.documentElement.scrollWidth<=innerWidth+3"),'Mobile horizontal overflow'
+        js("document.querySelector('#cards article summary').click();document.querySelector('#cards article summary').click()")
+        wait(lambda:js("return document.querySelector('#cards article').textContent.includes('Fiche CVE officielle')"))
+        js("document.querySelector('#reset').click()")
+        assert js("return document.querySelector('#q').value==='' && document.querySelector('#evidence').value===''")
+        js("location.hash='audit'")
+        wait(lambda:js("return !document.querySelector('#audit').hidden && document.querySelector('#cves').hidden"))
+        js("location.hash='cves'")
+        wait(lambda:js("return !document.querySelector('#cves').hidden"))
         # Verify that a local-only preference survives a reload.
         if js("return !!document.querySelector('#favorites input')"):
             js("document.querySelector('#favorites input').click()")
