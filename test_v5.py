@@ -173,6 +173,23 @@ class UnifiedDecisionTests(unittest.TestCase):
     rows[0]['priority']='NQ'
     with self.assertRaises(ValueError):center.finalize_radar(stats,rows)
 
+class DetailTranslationTests(unittest.TestCase):
+ def test_versions_and_directives(self):
+    import detail_translation as d
+    self.assertFalse(d.valid('Upgrade to 8.22.2 per BOD 26-04','Passer à 8.22.3 selon BOD 26-04'))
+    self.assertFalse(d.valid('Apply BOD 26-04','Appliquer DBO 26-04'))
+    self.assertTrue(d.valid('Upgrade to 8.22.2','Passer à 8.22.2'))
+ def test_source_record_preserved(self):
+    import detail_translation as d
+    original={'solutions':[{'lang':'en','value':'Upgrade to 8.22.2'}],'workarounds':[]}
+    c={'record':original,'priority':'P1','recent':True,'translated':True}
+    with tempfile.TemporaryDirectory() as root:
+      with patch.object(d,'CACHE',Path(root)/'cache.json'):
+        result=d.apply([c],translator=lambda s:s.replace('Upgrade to','Passer à'))
+    self.assertEqual(result['translated'],1)
+    self.assertEqual(c['record']['solutions'][0]['value_fr'],'Passer à 8.22.2')
+    self.assertNotIn('value_fr',original['solutions'][0])
+
 def validate_site(site):
     index=json.loads((site/'center.json').read_text());expected={c['cve']:c['shard'] for c in index['cards']};actual={}
     assert len(expected)==len(index['cards']), 'duplicate index'

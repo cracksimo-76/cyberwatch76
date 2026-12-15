@@ -5,6 +5,7 @@ from anticipation import stamp, number, health, save, load, CVE, UTC, eps_fresh,
 from priority_rules import ORDER, classify
 from enrich import enrich
 from intelligence import collect_intelligence
+from detail_translation import apply as translate_details
 from history_rules import SCHEMA, comparable as can_compare, kev_additions, retained_events
 ROOT=Path(__file__).resolve().parent; SITE=ROOT/'site'; CACHE=ROOT/'.cache'/'v5-memory.json'
 
@@ -26,7 +27,7 @@ def cards_from(data,eps,now,source_health=None):
         recent=bool(latest and now-dt.timedelta(days=1)<=latest<=now)
         week=bool(latest and now-dt.timedelta(days=7)<=latest<=now)
         p,reason=classify(bool(k),score,e)
-        result.append(dict(cve=c,title=rep.get('title_fr') or rep.get('title') or c,description=rep.get('description_fr') or rep.get('description') or '',original=rep.get('description') or '',translated=bool(rep.get('description_fr')) or rep['source']=='CERT-FR',score=score,metrics=[m for r in nvd for m in r.get('cvss_metrics',[]) if isinstance(m,dict)],epss=e,epss_date=eps.get('date') if e is not None else None,kev=bool(k),kev_date=(k or {}).get('date'),ransomware=(k or {}).get('ransomware',''),priority=p,reason=reason,date=latest.isoformat() if latest else '',recent=recent,week=week,tech=sorted({t for r in rows for t in r.get('tech',[])}),sources=[{'name':r['source'],'url':r.get('url',''),'title':r.get('title_fr') or r.get('title'),'date':r.get('date'),'fresh':r['source'] in good,'scope':'CVE unique' if r.get('cves')==[c] else 'Bulletin multi-CVE','editor_ref_url':r.get('editor_ref_url','')} for r in sorted(rows,key=lambda r:r.get('date') or '',reverse=True)[:25]],action=(k or {}).get('action_fr') or (k or {}).get('action') or '',nvd_config=(n or {}).get('nvd_configurations',[])))
+        result.append(dict(cve=c,title=rep.get('title_fr') or rep.get('title') or c,description=rep.get('description_fr') or rep.get('description') or '',original=rep.get('description') or '',translated=bool(rep.get('description_fr')) or rep['source']=='CERT-FR',score=score,metrics=[m for r in nvd for m in r.get('cvss_metrics',[]) if isinstance(m,dict)],epss=e,epss_date=eps.get('date') if e is not None else None,kev=bool(k),kev_date=(k or {}).get('date'),ransomware=(k or {}).get('ransomware',''),priority=p,reason=reason,date=latest.isoformat() if latest else '',recent=recent,week=week,tech=sorted({t for r in rows for t in r.get('tech',[])}),sources=[{'name':r['source'],'url':r.get('url',''),'title':r.get('title_fr') or r.get('title'),'date':r.get('date'),'fresh':r['source'] in good,'scope':'CVE unique' if r.get('cves')==[c] else 'Bulletin multi-CVE','editor_ref_url':r.get('editor_ref_url','')} for r in sorted(rows,key=lambda r:r.get('date') or '',reverse=True)[:25]],action=(k or {}).get('action_fr') or (k or {}).get('action') or '',action_original=(k or {}).get('action') or '',nvd_config=(n or {}).get('nvd_configurations',[])))
     result.sort(key=lambda c:c['date'],reverse=True); result.sort(key=lambda c:ORDER.index(c['priority']))
     return result,good
 
@@ -119,12 +120,14 @@ def run(offline=False):
     cards,good=cards_from(data,ant.get('epss',{}),now,sources); info=enrich(cards,now,offline)
     intelligence=collect_intelligence(now,offline)
     state,events,comparable=memory(cards,old,good,now)
+    detail_translation=translate_details(cards,offline)
     state['cert_seen'],new_cert=cert_observations(data,old,good,now,comparable)
     state['configured']=data.get('configured',[]); state['snapshots'][-1]['configured']=len(state['configured'])
     recent=[c for c in cards if c['recent']]
     # explicit coverage per field, never an invented completeness score
     audit={'sources':sources,'good':len(good),'total':len(sources),'translation':data.get('translation_fr',{}),'enrichment':info,'recent_records':sum(bool(c['record']) for c in recent),'recent_affected':sum(any(x.get('versions') for x in (c['record'] or {}).get('affected',[])) for c in recent),'recent_measures':sum(bool((c['record'] or {}).get('solutions') or (c['record'] or {}).get('workarounds') or c['action']) for c in recent),'baseline':comparable,'history_hours':len(state['snapshots']),'epss_fresh':eps_fresh(ant.get('epss',{}),now)}
     payload={'version':'5.0','release':'RC3','generated':now.isoformat(),'collection':data.get('last_run'),'counts':{'recent':len(recent),'kev':sum(c['kev'] for c in recent),'critical':sum(c['score'] is not None and c['score']>=9 and not c['kev'] for c in recent),'p2':sum(c['priority']=='P2' for c in recent),'unknown':sum(c['priority']=='NQ' for c in recent)},'audit':audit,'events':state['events'],'new_events':events,'snapshots':state['snapshots'],'cards':cards,'technologies':data.get('technologies',[]),'campaigns':[{'title':r.get('title_fr') or r.get('title'),'url':r.get('url'),'source':r['source'],'date':r.get('date')} for r in data['items'] if r['source'] in ('CERT-FR','CERT-EU') and any(w in (r.get('title','')+' '+r.get('description','')).lower() for w in ('ransomware','rançongiciel','campagne','campaign'))][:60]}
+    audit['detail_translation']=detail_translation
     payload['intelligence']=intelligence
     payload['new_cert']=new_cert
     if valid_view:

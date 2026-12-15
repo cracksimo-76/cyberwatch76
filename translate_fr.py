@@ -23,10 +23,13 @@ def glossary(original,translated):
     return translated
 
 # Common public software names. This is a linguistic glossary, not an inventory.
-PRODUCT = re.compile(r'(?<![\w-])(?:Vite|Vitejs|JavaScript|TypeScript|Node\.js|React|Vue\.js|Nuxt|Kubernetes|Docker|Linux|OpenSSL|OpenSSH|PostgreSQL|Redis|WordPress|GitHub|GitLab|Python|Rust|Firefox|Chromium|Android)(?![\w-])')
+PRODUCT = re.compile(r'(?<![\w-])(?:Puppet Enterprise|Puppet Server|puppet-agent|Perforce|Vite|Vitejs|JavaScript|TypeScript|Node\.js|React|Vue\.js|Nuxt|Kubernetes|Docker|Linux|OpenSSL|OpenSSH|PostgreSQL|Redis|WordPress|GitHub|GitLab|Python|Rust|Firefox|Chromium|Android)(?![\w-])')
 def translation_valid(original, translated):
     if not isinstance(translated,str) or not translated.strip(): return False
     if set(CVE.findall(original.upper())) != set(CVE.findall(translated.upper())): return False
+    versions=re.compile(r'\b\d+(?:\.\d+){1,4}\b')
+    if sorted(versions.findall(original))!=sorted(versions.findall(translated)):return False
+    if any(x not in translated for x in re.findall(r'\bBOD\s+\d{2}-\d{2}\b',original)):return False
     return set(PRODUCT.findall(original)).issubset(set(PRODUCT.findall(translated)))
 
 def translate_safe(original, translator):
