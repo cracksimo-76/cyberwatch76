@@ -107,6 +107,7 @@ def nvd(data):
   row=item('NIST – NVD',c+' — '+(desc[:150]+'…' if len(desc)>150 else desc),desc,'https://nvd.nist.gov/vuln/detail/'+c,v.get('lastModified') or v['published'],'Fiche CVE (mise à jour NVD)',[c],score,bool(v.get('cisaExploitAdd')),v.get('cisaRequiredAction',''),key=c); row['cves']=[c]; row['published']=date(v['published'])
   row['cvss_metrics']=[{'version':str(m.get('cvssData',{}).get('version') or version),'source':str(m.get('source') or ''),'type':str(m.get('type') or ''),'score':m.get('cvssData',{}).get('baseScore'),'vector':m.get('cvssData',{}).get('vectorString','')} for version in ('cvssMetricV40','cvssMetricV31','cvssMetricV30','cvssMetricV2') for m in v.get('metrics',{}).get(version,[]) if m.get('cvssData',{}).get('baseScore') is not None]
   row['nvd_configurations']=v.get('configurations',[])
+  row['nvd_references']=[{'url':x['url'],'tags':x.get('tags',[])} for x in v.get('references',[]) if isinstance(x,dict) and str(x.get('url','')).startswith('https://')][:80]
   out.append(row)
  return out,obj.get('totalResults',len(out))
 

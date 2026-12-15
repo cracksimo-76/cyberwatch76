@@ -190,6 +190,24 @@ class DetailTranslationTests(unittest.TestCase):
     self.assertEqual(c['record']['solutions'][0]['value_fr'],'Passer à 8.22.2')
     self.assertNotIn('value_fr',original['solutions'][0])
 
+class DocumentationTests(unittest.TestCase):
+ def test_delta_zip(self):
+    import io,zipfile
+    buf=io.BytesIO()
+    raw={'cveMetadata':{'cveId':C,'state':'PUBLISHED'},'containers':{'cna':{}}}
+    with zipfile.ZipFile(buf,'w') as z:
+      z.writestr('cves/2026/1xxx/'+C+'.json',json.dumps(raw))
+      z.writestr('unrelated.json','invalid')
+    self.assertEqual(set(enrich.delta_records(buf.getvalue(),{C})),{C})
+    self.assertEqual(enrich.delta_records(buf.getvalue(),{C2}),{})
+ def test_evidence_separated(self):
+    from documentation import has_cpe_version,patch_refs
+    c={'nvd_refs':[{'url':'https://example.org/fix','tags':['Patch']},{'url':'https://example.org/advice','tags':['Vendor Advisory']}]}
+    self.assertEqual(len(patch_refs(c)),1)
+    self.assertTrue(has_cpe_version([{'nodes':[{'cpeMatch':[{'vulnerable':True,'versionEndExcluding':'2.0'}]}]}]))
+    self.assertFalse(has_cpe_version([{'nodes':[{'cpeMatch':[{'vulnerable':False,'versionEndExcluding':'2.0'}]}]}]))
+    self.assertFalse(has_cpe_version({'negate':True,'cpeMatch':[{'vulnerable':True,'versionEndExcluding':'2.0'}]}))
+
 def validate_site(site):
     index=json.loads((site/'center.json').read_text());expected={c['cve']:c['shard'] for c in index['cards']};actual={}
     assert len(expected)==len(index['cards']), 'duplicate index'
