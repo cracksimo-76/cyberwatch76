@@ -107,6 +107,7 @@ def finalize_radar(view,cards):
             raise ValueError('Radar / centre : qualification incohérente '+r['cve'])
         r.update(record=c.get('record'), action=c.get('action') or r.get('action'),changes=c.get('changes',[]))
     view['quality']=quality_metrics(rows)
+    view['quality']['extra_fields']=[('Critères de versions CPE NVD',sum(has_cpe_version(c.get('nvd_config',[])) for c in by_id.values())),('Versions documentées (CNA ou CPE NVD, sans doublons)',sum(has_cpe_version(c.get('nvd_config',[])) or any(x.get('versions') for x in (c.get('record') or {}).get('affected',[])) for c in by_id.values())),('Références étiquetées Patch par les sources',sum(bool(patch_refs(c)) for c in by_id.values()))]
     return view
 
 def run(offline=False):
