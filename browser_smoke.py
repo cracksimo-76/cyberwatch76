@@ -77,7 +77,20 @@ def run():
             call(path+'/refresh',{})
             wait(lambda:js("return document.querySelectorAll('#kpis .kpi').length===4"))
             assert js("return localStorage.getItem('vigirok5-favorites')")==saved
-        print('Browser smoke: desktop rendering, CVE search, lazy detail, 390px mobile layout, local preferences OK.')
+        # Radar navigation, quality panel, direct CVE link and responsive layout.
+        call(path+'/url',{'url':base+'/anticipation.html'})
+        wait(lambda:js("return document.querySelector('.radar-nav a[aria-current]')?.hash==='#overview'"))
+        js("location.hash='quality'")
+        wait(lambda:js("return !document.querySelector('#quality').hidden && document.querySelector('#overview').hidden"))
+        assert js("return document.querySelectorAll('#quality progress').length>=4")
+        assert js("return document.documentElement.scrollWidth<=innerWidth+3"),'Radar mobile horizontal overflow'
+        cdp('Emulation.clearDeviceMetricsOverride',{})
+        js("location.hash='radar'")
+        wait(lambda:js("return !document.querySelector('#radar').hidden && document.querySelector('#quality').hidden"))
+        call(path+'/url',{'url':base+'/center.html?cve='+c['cve']+'#cves'})
+        wait(lambda:js("return document.querySelector('#cards article')?.textContent.includes(arguments[0])",c['cve']))
+        assert js("return document.querySelector('#q').value===arguments[0]",c['cve'])
+        print('Browser smoke: desktop and mobile center, radar navigation, direct CVE link and local preferences OK.')
     finally:
         if sid:
             try:call('/session/'+sid,method='DELETE')

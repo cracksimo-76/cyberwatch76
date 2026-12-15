@@ -1,0 +1,25 @@
+/* Unified responsive analysis workspace. No external assets. */
+[hidden]{display:none!important}
+body{background:#0e1726;color:#f2f6fc}
+main{max-width:1600px;padding:24px 32px}
+header{padding:0 0 8px}header h1{font-size:clamp(28px,3vw,40px)}
+header .back{float:right}header .eyebrow{margin-top:0}
+.radar-nav{position:sticky;top:0;z-index:5;background:#0e1726;margin:8px 0 18px;padding:10px 0;border-bottom:1px solid #344b65}
+.radar-nav a{flex:1;text-align:center;white-space:nowrap;background:transparent}
+.radar-nav a[aria-current="page"]{background:#234e55;border-color:#68e0d1;color:#e3fffb;font-weight:750}
+.panel,.kpi{background:#17263a;border-color:#344b65}
+.panel{padding:20px;margin:12px 0}
+.grid{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.decision-grid{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))!important}
+.decision h3{min-height:0}.decision .num{font-size:clamp(22px,2.4vw,32px)}
+.decision .indicator-details{margin-top:auto;border-top:1px solid #344b65}
+.indicator-details summary{font-size:13px;color:#75e3dd}
+.radar-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.tech-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.tech-grid .item{margin:0}
+progress{display:block;width:100%;height:10px;accent-color:#68e0d1;margin-top:6px}
+td,th{padding:12px}td{min-width:120px}.tablewrap{border:1px solid #344b65;border-radius:8px}
+.muted,small,.expert,th{color:#c0cde0}
+a:focus-visible,summary:focus-visible{outline:2px solid #68e0d1;outline-offset:3px}
+@media(max-width:700px){main{padding:12px}header .back{float:none;margin-bottom:8px}.radar-nav{overflow-x:auto;flex-wrap:nowrap;gap:4px}.radar-nav a{font-size:13px;padding:10px}.panel{padding:13px}.grid,.decision-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}.tech-grid{grid-template-columns:1fr}.decision h3{font-size:15px}.radar-actions a{width:100%;text-align:center}}
+@media print{.radar-screen[hidden]{display:block!important}.radar-nav,.radar-actions{display:none!important}}

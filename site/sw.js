@@ -1,5 +1,5 @@
-const CACHE='vigirok-v5-rc3-shell';
-const SHELL=['./','./index.html','./app.js','./center.html','./center.js','./center.css','./manifest.webmanifest','./icons/icon-192.png','./icons/icon-512.png'];
+const CACHE='vigirok-v5-rc3-workspace';
+const SHELL=['./','./index.html','./app.js','./center.html','./center.js','./center.css','./radar.css','./radar.js','./manifest.webmanifest','./icons/icon-192.png','./icons/icon-512.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('vigirok-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 // Network first. No offline fallback for alert data: never silently show stale alerts.
